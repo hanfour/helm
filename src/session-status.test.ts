@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregateStatus, statusOf } from './session-status.ts'
+import { aggregateStatus, isUnearnedClaim, statusOf } from './session-status.ts'
 import type { SessionState } from './types.ts'
 
 const s = (over: Partial<SessionState>): SessionState => ({
@@ -74,4 +74,20 @@ test('aggregateStatus 不修改輸入', () => {
   const snapshot = structuredClone(input)
   aggregateStatus(input)
   assert.deepEqual(input, snapshot)
+})
+
+test('isUnearnedClaim：低信心 + ended_clean → true', () => {
+  assert.equal(isUnearnedClaim(s({ lifecycle: 'ended_clean', lifecycleConfidence: 'low' })), true)
+})
+
+test('isUnearnedClaim：低信心但 crashed → false（crashed 不是未賺到的宣告）', () => {
+  assert.equal(isUnearnedClaim(s({ lifecycle: 'crashed', lifecycleConfidence: 'low' })), false)
+})
+
+test('isUnearnedClaim：高信心 + ended_clean → false', () => {
+  assert.equal(isUnearnedClaim(s({ lifecycle: 'ended_clean', lifecycleConfidence: 'high' })), false)
+})
+
+test('isUnearnedClaim：低信心 + running → false', () => {
+  assert.equal(isUnearnedClaim(s({ lifecycle: 'running', lifecycleConfidence: 'low' })), false)
 })

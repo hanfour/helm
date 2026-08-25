@@ -19,7 +19,7 @@ const PRIORITY: readonly StatusKey[] = ['crashed', 'busy', 'idle']
 
 /** Null means every session here has ended: no dot at all, not a grey one. */
 export function aggregateStatus(sessions: readonly SessionState[]): StatusKey | null {
-  const keys = new Set(sessions.map(statusOf))
+  const keys = new Set(sessions.map((s) => statusOf(s)))
   return PRIORITY.find((k) => keys.has(k)) ?? null
 }
 
@@ -33,7 +33,9 @@ export function aggregateStatus(sessions: readonly SessionState[]): StatusKey | 
  * this; putting it here is what stops the third one from forgetting.
  */
 export function isUnearnedClaim(s: SessionState): boolean {
-  return s.lifecycleConfidence === 'low' && statusOf(s) === 'ended'
+  // `statusOf` 回 'ended' 的充要條件就是 lifecycle 為 ended_clean，直接判
+  // lifecycle 讓這個函式不必知道時間。
+  return s.lifecycleConfidence === 'low' && s.lifecycle === 'ended_clean'
 }
 
 /** What to say instead. */
