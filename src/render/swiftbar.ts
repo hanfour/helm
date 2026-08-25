@@ -118,8 +118,8 @@ function renderBody(board: Board, opts: MenuOptions): string[] {
   const rows = board.projects.length === 0
     ? [`沒有符合條件的專案（近 ${ACTIVITY_WINDOW_DAYS} 天內有活動且是 git repo）`]
     : [
-      ...board.projects.filter(isLive).flatMap((p) => renderProject(p, opts)),
-      ...renderFinished(board.projects.filter((p) => !isLive(p)), opts),
+      ...board.projects.filter((p) => isLive(p) || p.pinned).flatMap((p) => renderProject(p, opts)),
+      ...renderFinished(board.projects.filter((p) => !isLive(p) && !p.pinned), opts),
     ]
   return [...rows, ...renderPrs(board, opts), ...warnings]
 }
@@ -144,6 +144,12 @@ function isLive(p: ProjectView): boolean {
  * never be folded. That is the whole reason the test for it exists: 「收起沒
  * 在跑的」and 「收起全部結束的」differ by one word, and only one of them is
  * safe.
+ *
+ * Pinned projects are excluded at the call site (`isLive(p) || p.pinned` /
+ * `!isLive(p) && !p.pinned`) even when every session below has ended. Pinning
+ * means the user wants this project in view at all times; folding it away
+ * would defeat that. The terminal view (`table.ts` 的 `splitFinished`) says
+ * the exact same thing about the exact same flag.
  *
  * Two levels deep, like everything else here. SwiftBar's plugin API comes
  * from BitBar/xbar and a third level is likely fine, but nothing on this

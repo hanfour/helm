@@ -481,12 +481,45 @@ test('Codex 的低信心 running 也要跟高信心的分開畫（規格 §6）'
 test('全部結束的低信心專案不會變成看不見的點', () => {
   // aggregateStatus 為 null 時 dot 是 null，JSX 畫的是 transparent ——
   // 於是 >6 小時那段的 ◍ 等於看不見。低信心的標記不該依賴顏色。
+  // pinned: true，否則這個全結束的專案會被摺進 foldedCount、根本不出現在
+  // rows 裡，rows[0] 就變成 undefined，兩個 assert.equal 對著 undefined
+  // 恆真地通過。
   const rows = (view(board({
     projects: [proj({
       aggregateStatus: null,
+      pinned: true,
       sessions: [{ nativeStatus: null, lifecycle: 'ended_clean', lifecycleConfidence: 'low' }],
     })],
   })) as unknown as { rows: { uncertain: boolean; dot: string | null }[] }).rows
   assert.equal(rows[0]?.uncertain, true)
   assert.equal(rows[0]?.dot, null, '不畫點是對的')
+})
+
+test('全部結束的專案摺起來，不出現在 rows 裡 —— 跟終端機同一條線', () => {
+  const v = view(board({
+    projects: [
+      proj({ name: 'alive', aggregateStatus: 'busy' }),
+      proj({ name: 'dead', aggregateStatus: null }),
+    ],
+  })) as unknown as { rows: { name: string }[]; foldedCount: number }
+  assert.equal(v.rows.length, 1)
+  assert.equal(v.rows[0]?.name, 'alive')
+  assert.equal(v.foldedCount, 1)
+})
+
+test('釘選的專案即使全結束也不摺，不計入 foldedCount', () => {
+  const v = view(board({
+    projects: [proj({ name: 'pinneddead', aggregateStatus: null, pinned: true })],
+  })) as unknown as { rows: { name: string }[]; foldedCount: number }
+  assert.equal(v.rows.length, 1)
+  assert.equal(v.rows[0]?.name, 'pinneddead')
+  assert.equal(v.foldedCount, 0)
+})
+
+test('中斷的專案摺不進去 —— aggregateStatus 是 crashed 不是 null', () => {
+  const v = view(board({
+    projects: [proj({ name: 'broken', aggregateStatus: 'crashed' })],
+  })) as unknown as { rows: { name: string }[]; foldedCount: number }
+  assert.equal(v.rows.length, 1)
+  assert.equal(v.foldedCount, 0)
 })

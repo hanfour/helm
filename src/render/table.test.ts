@@ -84,11 +84,15 @@ test('在跑與等輸入的數量分別標示', () => {
 })
 
 test('全部 session 都結束的專案不畫圓點', () => {
+  // all: true，否則這個全結束的專案會被摺進「另外 N 個專案」，底下就再也
+  // 沒有一行含 'proj'，兩個 assert.ok(!row.includes(...)) 會對著空字串
+  // 恆真地通過 —— 沒測到「不畫圓點」，只測到「這一行找不到」。
   const out = renderTable(res([proj({
     aggregateStatus: null,
     sessions: [sess({ lifecycle: 'ended_clean' })],
-  })]), opts)
+  })]), { ...opts, all: true })
   const row = out.split('\n').find((l) => l.includes('proj')) ?? ''
+  assert.notEqual(row, '', '這一行本來就該找得到，all: true 不摺')
   assert.ok(!row.includes('●'))
   assert.ok(!row.includes('○'))
 })
@@ -232,7 +236,9 @@ test('摘要把「沒有動靜」跟「已結束」分開數', () => {
       sess({ adapterId: 'codex', sessionId: 'c', lifecycle: 'ended_clean', lifecycleConfidence: 'low' }),
     ],
   })]), opts)
-  const summary = out.split('\n').find((l) => l.includes('個專案')) ?? ''
+  // 這個專案全部 session 都結束，會被摺進「另外 N 個專案都結束了」那一行，
+  // 那一行也含有「個專案」四個字。用開頭是數字排除它，只認真正的摘要列。
+  const summary = out.split('\n').find((l) => /^\d+ 個專案・/.test(l)) ?? ''
   assert.match(summary, /已結束 1(?!\d)/, summary)
   assert.match(summary, /沒有動靜 2/, summary)
 })
@@ -265,7 +271,9 @@ test('「沒有動靜」不再加問號 —— 那個詞本身就是在說不知
     aggregateStatus: null,
     sessions: [sess({ adapterId: 'codex', lifecycle: 'ended_clean', lifecycleConfidence: 'low' })],
   })]), opts)
-  const summary = out.split('\n').find((l) => l.includes('個專案')) ?? ''
+  // 同上：這個專案全部結束會被摺起來，摺疊行也含「個專案」，要用開頭
+  // 是數字排除它。
+  const summary = out.split('\n').find((l) => /^\d+ 個專案・/.test(l)) ?? ''
   assert.match(summary, /沒有動靜 1(?!\?)/, summary)
 })
 
@@ -316,4 +324,47 @@ test('同一組內按時間', () => {
     proj({ name: 'newer', aggregateStatus: 'done', lastActivityMs: NOW - 60_000 }),
   ]), opts)
   assert.ok(out.indexOf('newer') < out.indexOf('older'))
+})
+
+test('全結束的專案摺成一行', () => {
+  const out = renderTable(res([
+    proj({ name: 'alive', aggregateStatus: 'busy' }),
+    proj({ name: 'dead1', aggregateStatus: null }),
+    proj({ name: 'dead2', aggregateStatus: null }),
+  ]), opts)
+  assert.ok(out.includes('另外 2 個專案都結束了'))
+  assert.ok(!out.includes('dead1'))
+  assert.ok(out.includes('alive'))
+})
+
+test('--all 之下不摺', () => {
+  const out = renderTable(res([
+    proj({ name: 'dead1', aggregateStatus: null }),
+  ]), { color: false, nowMs: NOW, all: true })
+  assert.ok(out.includes('dead1'))
+  assert.ok(!out.includes('都結束了'))
+})
+
+test('釘選的專案即使全結束也不摺', () => {
+  const out = renderTable(res([
+    proj({ name: 'alive', aggregateStatus: 'busy' }),
+    proj({ name: 'pinneddead', aggregateStatus: null, pinned: true }),
+  ]), opts)
+  assert.ok(out.includes('pinneddead'))
+})
+
+test('中斷的專案摺不進去（aggregateStatus 不是 null）', () => {
+  const out = renderTable(res([
+    proj({ name: 'broken', aggregateStatus: 'crashed' }),
+  ]), opts)
+  assert.ok(out.includes('broken'))
+  assert.ok(!out.includes('都結束了'))
+})
+
+test('全部都結束時不留空表', () => {
+  const out = renderTable(res([
+    proj({ name: 'dead1', aggregateStatus: null }),
+    proj({ name: 'dead2', aggregateStatus: null }),
+  ]), opts)
+  assert.ok(out.includes('另外 2 個專案都結束了'))
 })

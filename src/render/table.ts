@@ -50,17 +50,24 @@ const GAP = '  '
  */
 export function renderTable(board: Board, opts: RenderOptions): string {
   const { invalid } = board
-  const projects = board.projects.toSorted(byPinnedThenStatusThenRecent)
+  const sorted = board.projects.toSorted(byPinnedThenStatusThenRecent)
   const warning = renderInvalidWarning(invalid, opts) + renderPrefsWarning(board, opts)
-  if (projects.length === 0) {
+  if (sorted.length === 0) {
     return `沒有找到符合條件的專案。\n（近 ${ACTIVITY_WINDOW_DAYS} 天內有活動、且是 git repo 的專案才會列出）\n${warning}`
   }
-  const rows = projects.map((p) => cellsOf(p, opts))
+  const { shown, folded } = splitFinished(sorted, opts.all)
+  const rows = shown.map((p) => cellsOf(p, opts))
   const widths = columnWidths(rows)
-  const body = projects
-    .map((p, i) => renderRow(p, rows[i] as Cells, widths, opts))
-    .join('\n')
-  return `${body}\n${renderSummary(projects, opts)}\n${renderHint(opts)}${warning}`
+  const bodyLines = shown.map((p, i) => renderRow(p, rows[i] as Cells, widths, opts))
+  // 摺疊行接在最後一列專案之後，佔的是「原本這裡有幾列」的位置，不是另外
+  // 補一段。shown.length 為 0（全部都摺起來）時 bodyLines 是空陣列，這裡
+  // 就會是唯一一行內容，而不是走上面「沒有找到符合條件的專案」那條早退
+  // 路徑 —— 那句話是給時間窗口濾光了用的，會誤導使用者去查錯地方。
+  const foldLine = folded > 0
+    ? [`另外 ${folded} 個專案都結束了，helm status --all 列出`]
+    : []
+  const body = [...bodyLines, ...foldLine].join('\n')
+  return `${body}\n${renderSummary(sorted, opts)}\n${renderHint(opts)}${warning}`
 }
 
 /**
@@ -87,6 +94,22 @@ function byPinnedThenStatusThenRecent(a: ProjectView, b: ProjectView): number {
   const rank = statusRank(a.aggregateStatus) - statusRank(b.aggregateStatus)
   if (rank !== 0) return rank
   return b.lastActivityMs - a.lastActivityMs
+}
+
+/**
+ * 摺起來的那條線與選單列的 `renderFinished` 相同：`aggregateStatus === null`。
+ * 中斷的專案是 `'crashed'` 不是 `null`，永遠摺不進去 —— 那正是最不該藏的東西。
+ *
+ * 釘選的不摺。釘選的意思是使用者要一直看到它，摺起來等於讓釘選失效，而
+ * `include.ts:42` 已經替同一個開關寫過同一句話。
+ */
+function splitFinished(
+  projects: readonly ProjectView[],
+  all: boolean,
+): { shown: ProjectView[]; folded: number } {
+  if (all) return { shown: [...projects], folded: 0 }
+  const shown = projects.filter((p) => p.aggregateStatus !== null || p.pinned)
+  return { shown, folded: projects.length - shown.length }
 }
 
 interface Cells {

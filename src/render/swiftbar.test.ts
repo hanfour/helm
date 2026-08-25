@@ -714,6 +714,20 @@ test('全部專案都結束時，第一層只剩那一列，不是「沒有符�
   assert.doesNotMatch(out, /沒有符合條件/)
 })
 
+test('釘選且全結束的專案不摺進「其他 N 個」', () => {
+  // 三個面對釘選要說同一句話，否則又分岔：table.ts 的 splitFinished 已經
+  // 守著同一條規則，這裡是選單列版本。
+  const out = body(renderSwiftBar(board([
+    proj({ name: 'alive', path: '/a', aggregateStatus: 'busy', sessions: [sess({ nativeStatus: 'busy' })] }),
+    proj({
+      name: 'pinneddead', path: '/b', pinned: true, aggregateStatus: null,
+      sessions: [sess({ lifecycle: 'ended_clean' })],
+    }),
+  ]), OPTS))
+  assert.match(out, /^📌 pinneddead/m, '釘選的即使全結束也留在第一層')
+  assert.doesNotMatch(out, /其他/, '沒有其他專案可摺了')
+})
+
 test('收合的列上，重複的任務狀態只講一次', () => {
   // 一個專案底下兩個 session 都卡在同一件事時，「任務卡住・任務卡住」
   // 是同一句話講兩遍，而那一列的寬度是有限的。

@@ -206,7 +206,12 @@ function viewOf(output, error, nowMs) {
   return {
     errorText: null,
     title: titleOf(projects, nowMs),
-    rows: projects.map((p) => rowOf(p, nowMs)),
+    // 跟終端機同一條線（table.ts 的 splitFinished）：aggregateStatus 為
+    // null 且沒有釘選的專案摺起來。釘選的意思是使用者要一直看到它，摺起來
+    // 等於讓釘選失效，三個面都要說同一句話。
+    rows: projects.filter((p) => p.aggregateStatus !== null || p.pinned).map((p) => rowOf(p, nowMs)),
+    // 跟終端機同一條線。少講一行，好過畫一排 color: transparent 的佔位點。
+    foldedCount: projects.filter((p) => p.aggregateStatus === null && !p.pinned).length,
     // 「沒有找到 session」是錯的：session 通常還在，只是被時間窗口、
     // 非 git repo、或 helm hide 濾掉了。照這句話去找會找錯方向。
     // PR 自成一區，不掛在專案底下：GitHub 的 owner/repo 對不回本機路徑，
@@ -345,6 +350,10 @@ export const render = ({ output, error }) => {
           {r.live ? <div style={{ ...dim, ...clip, paddingLeft: '14px' }}>{r.live}</div> : null}
         </div>
       ))}
+
+      {view.foldedCount > 0 ? (
+        <div style={{ ...dim, marginTop: '6px' }}>另外 {view.foldedCount} 個都結束了</div>
+      ) : null}
 
       {view.prs.length > 0 ? (
         <div style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.12)' }}>
