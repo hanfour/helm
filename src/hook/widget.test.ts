@@ -418,7 +418,7 @@ test('釘選的專案帶著 📌 —— 選單列一直有畫', () => {
 })
 
 test('低信心的狀態要標出來，不能把猜測畫成確定', () => {
-  // The menu bar draws `●? 已中斷` when lifecycleConfidence is low. The widget
+  // The menu bar draws `✕? 已中斷` when lifecycleConfidence is low. The widget
   // drew a solid red dot either way — a guess presented as a fact.
   const low = { nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'low' }
   const high = { nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'high' }

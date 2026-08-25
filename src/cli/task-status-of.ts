@@ -38,8 +38,11 @@ export function attachTaskStatus(
   return sessions.map((s) => {
     if (cache.briefs[s.sessionId] === undefined) return { ...s, taskStatus: null }
     // 規格 §4.3 最後一列：執行中的 session 任何任務狀態都不顯示。
-    // `statusOf(s) === 'busy'` 的充要條件是 lifecycle 為 running 且 registry 說
-    // busy。直接判這兩個欄位，這個函式就不必知道時間。
+    // 這裡沒有呼叫 statusOf：`lifecycle === 'running' && nativeStatus === 'busy'`
+    // 跟 `statusOf(s, nowMs) === 'busy'` 是同一件事，因為 busy 那個分支只看
+    // 這兩個欄位，不看時間（`Lifecycle` 只有三個值，排除 crashed 與
+    // ended_clean 剩下的就是 running）。直接判這兩個欄位，這個函式就不必
+    // 知道時間，也不用為了一個不會用到的參數多帶一個 nowMs 進來。
     if (s.lifecycle === 'running' && s.nativeStatus === 'busy') return { ...s, taskStatus: null }
     const fresh = getFreshBriefEntry(cache, s.sessionId, deps.digestOf(s.transcriptPath))
     return { ...s, taskStatus: fresh?.body.taskStatus ?? null }

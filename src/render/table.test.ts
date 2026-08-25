@@ -103,11 +103,12 @@ test('低信心的專案狀態帶問號，不把猜測講成事實', () => {
 })
 
 test('高信心的專案狀態不帶問號', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderTable(res([proj({
     aggregateStatus: 'crashed',
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'high' })],
   })]), opts)
-  assert.ok(!out.includes('●?'))
+  assert.ok(!out.includes('✕?'))
 })
 
 test('中文專案名的欄位仍然對齊', () => {
