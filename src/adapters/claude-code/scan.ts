@@ -20,14 +20,17 @@ const EXT = '.jsonl'
  * Two deliberate limits keep this inside the 200 ms budget that `helm menu`
  * polls against every five seconds:
  *
- *   - It never reads file contents, only stats them.
+ *   - It reads a 32 KB tail window of each transcript to recover `entrypoint`
+ *     (spec §4.2), and nothing else. Measured 2026-08-25: 52.9 ms warm across
+ *     898 files, 237.9 ms cold. It never reads a whole file.
  *   - It never recurses. Session transcripts live at the top level of each
  *     project directory; the nested `<session-id>/` directories hold sidecar
  *     data. Measured 2026-08-11: 499 transcripts at the top level against
  *     2350 nested files, so recursing would sextuple the work for nothing.
  *
  * Measured cost of the full top-level scan on a real machine (499 files,
- * 28 project directories): 6.9 ms.
+ * 28 project directories): 6.9 ms for the stats alone. The entrypoint read is
+ * cached (`cc-meta.ts`), so steady-state cost stays close to that.
  */
 export function scanTranscripts(
   projectsDir: string,

@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HelmPaths } from '../../paths.ts'
 import type { DiscoveredSession, RegistryEntry } from '../../types.ts'
+import { readEntrypoint } from './entrypoint.ts'
 import { originOfEntrypoint } from './origin.ts'
 import { readRegistry } from './registry.ts'
 import { scanTranscripts, type TranscriptFile } from './scan.ts'
@@ -145,8 +146,7 @@ function fromTranscript(
     nativeStatus: null,
     kind: 'interactive',
     name: '',
-    // 已結束的 session 沒有 registry，值在 Task 3 由 transcript 補上。
-    origin: 'unknown',
+    origin: originOfEntrypoint(readEntrypoint(t.path)),
     transcriptPath: t.path,
     transcriptMtimeMs: t.mtimeMs,
   }]
