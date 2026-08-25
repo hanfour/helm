@@ -11,6 +11,7 @@ const SHORT_ID = 8
 /** Three CJK characters each, so the column lines up without padEnd tricks. */
 const LABEL: Record<StatusKey, string> = {
   busy: '執行中',
+  done: '跑完了',
   idle: '等輸入',
   ended: '已結束',
   crashed: '已中斷',
@@ -32,7 +33,7 @@ export function renderSessions(project: ProjectView, opts: RenderOptions): strin
 }
 
 function renderSession(s: SessionState, opts: RenderOptions): string {
-  const key = statusOf(s)
+  const key = statusOf(s, opts.nowMs)
   const head = [
     glyph(key, s.lifecycleConfidence, opts.color),
     isUnearnedClaim(s) ? UNEARNED_LABEL : LABEL[key],
@@ -56,7 +57,7 @@ function liveSuffix(s: SessionState): string {
 }
 
 function resumeHint(s: SessionState, key: StatusKey, opts: RenderOptions): string {
-  if (key !== 'crashed') return ''
+  if (key !== 'crashed' && key !== 'done') return ''
   return `  ${dim(`helm open ${s.sessionId.slice(0, SHORT_ID)}`, opts.color)}`
 }
 

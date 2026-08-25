@@ -89,6 +89,7 @@ const view = (board: unknown, nowMs = NOW) => viewOf()(JSON.stringify(board), nu
 /** 一個貼合 aggregateStatus 的 session，讓沒有指定 sessions 的案例仍是真實形狀。 */
 const SESSION_FOR: Record<string, Record<string, unknown>> = {
   busy: { nativeStatus: 'busy', lifecycle: 'running' },
+  done: { nativeStatus: 'idle', lifecycle: 'running', idleSince: NOW - 60_000 },
   crashed: { nativeStatus: 'idle', lifecycle: 'crashed' },
   idle: { nativeStatus: 'idle', lifecycle: 'running' },
   null: { nativeStatus: 'idle', lifecycle: 'ended_clean' },
@@ -243,10 +244,23 @@ test('每一種狀態畫成它自己的顏色 —— 對調要抓得到', () => 
   // abandoned one green — passed.
   const dotOf = evalFn(widget(), 'dotOf') as unknown as (s: string | null) => string | null
   assert.equal(dotOf('busy'), '#4ade80')
+  assert.equal(dotOf('done'), '#60a5fa')
   assert.equal(dotOf('crashed'), '#f87171')
   assert.match(dotOf('idle') ?? '', /^rgba/)
   assert.equal(dotOf(null), null, 'aggregateStatus 為 null 代表全部結束：不畫點')
   assert.equal(dotOf('ended'), null, "aggregateStatus 永遠不會是 'ended'")
+})
+
+test('標題把 done 排在 crashed 之後、busy 之前', () => {
+  const doneWord = (view(board({
+    projects: [proj({ aggregateStatus: 'done' }), proj({ aggregateStatus: 'busy' })],
+  })) as unknown as { title: { word: string } }).title.word
+  assert.match(doneWord, /^1 跑完/, doneWord)
+
+  const crashedWins = (view(board({
+    projects: [proj({ aggregateStatus: 'crashed' }), proj({ aggregateStatus: 'done' })],
+  })) as unknown as { title: { word: string } }).title.word
+  assert.match(crashedWins, /^1 中斷/, crashedWins)
 })
 
 test('只有那個 session 自己在跑才顯示動作 —— 跟選單列同一條規則', () => {

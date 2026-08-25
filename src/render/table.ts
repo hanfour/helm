@@ -18,6 +18,7 @@ export interface RenderOptions {
  */
 const LABEL: Record<StatusKey, string> = {
   busy: '執行中',
+  done: '跑完了',
   idle: '等輸入',
   ended: '已結束',
   crashed: '已中斷',
@@ -26,13 +27,14 @@ const LABEL: Record<StatusKey, string> = {
 /** Project-row wording, which describes sessions rather than naming a state. */
 const NOTE: Record<StatusKey, string> = {
   crashed: '中斷未回收',
+  done: '跑完了',
   busy: '在跑',
   idle: '等輸入',
   ended: '已結束',
 }
 
 /** Worst first: an abandoned session is the one thing the user must not miss. */
-const NOTE_ORDER: readonly StatusKey[] = ['crashed', 'busy', 'idle']
+const NOTE_ORDER: readonly StatusKey[] = ['crashed', 'done', 'busy', 'idle']
 
 /** Two columns so a low-confidence mark (`●?`) does not shift the row. */
 const MARK_COLUMNS = 2
@@ -55,7 +57,7 @@ export function renderTable(board: Board, opts: RenderOptions): string {
   const body = projects
     .map((p, i) => renderRow(p, rows[i] as Cells, widths, opts))
     .join('\n')
-  return `${body}\n${renderSummary(projects)}\n${renderHint(opts)}${warning}`
+  return `${body}\n${renderSummary(projects, opts)}\n${renderHint(opts)}${warning}`
 }
 
 interface Cells {
@@ -70,10 +72,10 @@ function cellsOf(p: ProjectView, opts: RenderOptions): Cells {
   return {
     mark: p.aggregateStatus === null
       ? ''
-      : markOf(p.aggregateStatus, confidenceOf(p, p.aggregateStatus)),
+      : markOf(p.aggregateStatus, confidenceOf(p, p.aggregateStatus, opts)),
     name: `${p.pinned ? '📌 ' : ''}${p.name}`,
     time: relativeTime(p.lastActivityMs, opts.nowMs),
-    note: noteOf(p),
+    note: noteOf(p, opts),
     count: `${p.sessionCount} 個 session`,
   }
 }
@@ -111,15 +113,18 @@ function renderRow(
  * that would present a guess as a fact — the same failure the `?` suffix was
  * introduced to prevent at the session level.
  */
-function confidenceOf(p: ProjectView, key: StatusKey): Confidence {
-  const deciding = p.sessions.filter((s) => statusOf(s) === key)
+function confidenceOf(p: ProjectView, key: StatusKey, opts: RenderOptions): Confidence {
+  const deciding = p.sessions.filter((s) => statusOf(s, opts.nowMs) === key)
   return deciding.some((s) => s.lifecycleConfidence === 'low') ? 'low' : 'high'
 }
 
 /** Ended sessions are omitted: the session count already covers them. */
-function noteOf(p: ProjectView): string {
+function noteOf(p: ProjectView, opts: RenderOptions): string {
   const counts = p.sessions.reduce<Record<string, number>>(
-    (acc, s) => ({ ...acc, [statusOf(s)]: (acc[statusOf(s)] ?? 0) + 1 }),
+    (acc, s) => {
+      const key = statusOf(s, opts.nowMs)
+      return { ...acc, [key]: (acc[key] ?? 0) + 1 }
+    },
     {},
   )
   return NOTE_ORDER
@@ -162,10 +167,10 @@ function renderPrefsWarning(board: Board, opts: RenderOptions): string {
  * `session-status.ts` says every face that renders a label has to ask — this
  * is the face that forgot.
  */
-function renderSummary(projects: readonly ProjectView[]): string {
+function renderSummary(projects: readonly ProjectView[], opts: RenderOptions): string {
   const sessions = projects.flatMap((p) => p.sessions)
   const parts = SUMMARY_ORDER.flatMap((label) => {
-    const inBucket = sessions.filter((s) => summaryLabel(s) === label)
+    const inBucket = sessions.filter((s) => summaryLabel(s, opts) === label)
     if (inBucket.length === 0) return []
     // 「沒有動靜」already says helm does not know, so a `?` on top of it would
     // be saying the same thing twice.
@@ -176,13 +181,13 @@ function renderSummary(projects: readonly ProjectView[]): string {
   return `\n${projects.length} 個專案・${parts.join('・')}`
 }
 
-/** Worst first, with the admission last — it is the least actionable. */
+/** Worst first, with the admission last — it is the least actionable. 「已結束」退到最後：那些沒有一個是使用者會採取行動的對象。 */
 const SUMMARY_ORDER: readonly string[] = [
-  LABEL.crashed, LABEL.busy, LABEL.idle, LABEL.ended, UNEARNED_LABEL,
+  LABEL.crashed, LABEL.done, LABEL.busy, LABEL.idle, UNEARNED_LABEL, LABEL.ended,
 ]
 
-function summaryLabel(s: SessionState): string {
-  return isUnearnedClaim(s) ? UNEARNED_LABEL : LABEL[statusOf(s)]
+function summaryLabel(s: SessionState, opts: RenderOptions): string {
+  return isUnearnedClaim(s) ? UNEARNED_LABEL : LABEL[statusOf(s, opts.nowMs)]
 }
 
 /** The board is now one row per project, so the way down has to be signposted. */

@@ -15,15 +15,22 @@ export interface MenuOptions {
 }
 
 const SHAPE: Record<StatusKey, string> = {
-  busy: '●', idle: '○', ended: '●', crashed: '●',
+  busy: '●', done: '◆', idle: '○', ended: '.', crashed: '✕',
 }
 
 const LABEL: Record<StatusKey, string> = {
-  busy: '執行中', idle: '等輸入', ended: '已結束', crashed: '已中斷',
+  busy: '執行中', done: '跑完了', idle: '等輸入', ended: '已結束', crashed: '已中斷',
 }
 
+/**
+ * done 的顏色是 `blue` 而不是卡片用的 `#60a5fa`：實測過 SwiftBar 的 `color=`
+ * 不吃 `light,dark` 逗號分隔的雙值（淺色主題下整段退回預設文字色），而
+ * `#60a5fa` 單獨放在淺色選單列上對白底只有約 2.5:1，讀不清楚。顏色名稱
+ * 交給系統依主題調整，跟既有的 red/orange/green 一致，不製造新的混用。
+ */
 const TITLE: Record<Exclude<StatusKey, 'ended'>, { word: string; color: string }> = {
   crashed: { word: '中斷', color: 'red' },
+  done: { word: '跑完', color: 'blue' },
   busy: { word: '在跑', color: 'green' },
   idle: { word: '等輸入', color: '' },
 }
@@ -38,7 +45,7 @@ const TITLE: Record<Exclude<StatusKey, 'ended'>, { word: string; color: string }
  */
 export function renderSwiftBar(board: Board, opts: MenuOptions): string {
   return `${[
-    renderTitle(board.projects),
+    renderTitle(board.projects, opts),
     '---',
     ...renderBody(board, opts),
     '---',
@@ -61,10 +68,10 @@ export function renderSwiftBar(board: Board, opts: MenuOptions): string {
  * up made the most common case the one the title could not express. What the
  * user counts is terminals, and one terminal is one session.
  */
-function renderTitle(projects: readonly ProjectView[]): string {
+function renderTitle(projects: readonly ProjectView[], opts: MenuOptions): string {
   const sessions = projects.flatMap((p) => p.sessions)
-  for (const key of ['crashed', 'busy', 'idle'] as const) {
-    const matched = sessions.filter((s) => statusOf(s) === key)
+  for (const key of ['crashed', 'done', 'busy', 'idle'] as const) {
+    const matched = sessions.filter((s) => statusOf(s, opts.nowMs) === key)
     if (matched.length === 0) continue
     const { word } = TITLE[key]
     const color = titleColor(key, matched)
@@ -220,7 +227,7 @@ function renderProject(p: ProjectView, opts: MenuOptions): string[] {
   // Same split as the title: a project the user is actively working in must
   // not go red because one Codex session in it passed a 30-minute timer.
   const color = p.aggregateStatus === 'crashed'
-    ? ` | color=${titleColor('crashed', p.sessions.filter((s) => statusOf(s) === 'crashed'))}`
+    ? ` | color=${titleColor('crashed', p.sessions.filter((s) => statusOf(s, opts.nowMs) === 'crashed'))}`
     : ''
   const name = label(p.name)
   return [
@@ -231,7 +238,7 @@ function renderProject(p: ProjectView, opts: MenuOptions): string[] {
 }
 
 function renderSession(s: SessionState, opts: MenuOptions): string[] {
-  const key = statusOf(s)
+  const key = statusOf(s, opts.nowMs)
   // Session ids are not validated as UUIDs anywhere upstream (`registry.ts`
   // accepts any non-empty string, and transcript filenames are just names), so
   // they are cleaned like every other untrusted value — `live.ts` says as much

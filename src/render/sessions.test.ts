@@ -78,10 +78,11 @@ test('idle 時忽略過時的 live marker', () => {
 })
 
 test('低信心的判定帶問號', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderSessions(proj({
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'low' })],
   }), opts)
-  assert.match(out, /●\?/)
+  assert.match(out, /✕\?/)
 })
 
 test('pinned 的專案顯示釘選記號', () => {

@@ -58,12 +58,13 @@ export const className = \`
 // --- helm:logic --- 這一段不含 JSX，測試會原封不動地執行它。
 const WINDOW_DAYS = ${ACTIVITY_WINDOW_DAYS}
 
-// aggregateStatus 的值域是 busy / idle / crashed / null（見 session-status.ts）。
+// aggregateStatus 的值域是 busy / done / idle / crashed / null（見 session-status.ts）。
 // 它永遠不會回傳 'ended' —— 全部結束時回 null，而 null 的意思是「不畫點」，
 // 不是「畫一個灰點」。第一版寫了一個不存在的 'waiting'，而 crashed
 // 掉進預設值，於是中斷的專案看起來跟閒置的一模一樣。
 const DOT = {
   busy: '#4ade80',
+  done: '#60a5fa',
   crashed: '#f87171',
   idle: 'rgba(255, 255, 255, 0.55)',
   // 只有 helm 真的驗證過的中斷配得上紅色。Codex 的判定永遠是低信心
@@ -78,10 +79,15 @@ function dotOf(status) {
 // session-status.ts 的 statusOf 的複本 —— 這個檔案是 Übersicht 直接載入的
 // 獨立模組，import 不進來。兩份定義分岔會讓桌面與選單列說出不同的數字，
 // 所以 widget.test.ts 有一條測試拿兩邊的標題逐案比對。
-function statusOf(s) {
+function statusOf(s, nowMs) {
   if (s.lifecycle === 'crashed') return 'crashed'
   if (s.lifecycle === 'ended_clean') return 'ended'
-  return s.nativeStatus === 'busy' ? 'busy' : 'idle'
+  if (s.nativeStatus === 'busy') return 'busy'
+  if (s.nativeStatus !== 'idle' || s.idleSince == null) return 'idle'
+  var age = nowMs - s.idleSince
+  // session-status.ts 的 DONE_WINDOW_MS。這個檔是 Übersicht 直接載入的獨立
+  // 模組，常數 import 不進來，改一邊要記得改另一邊。
+  return age >= 0 && age < 1800000 ? 'done' : 'idle'
 }
 
 // 跟選單列同一套優先序與同一個計數單位（session）。兩邊對同一份資料
@@ -91,12 +97,12 @@ function statusOf(s) {
 // 兩邊都寫「1 在跑」。專案是從 session 的 cwd 長出來的，不是使用者開的東西。
 // 選單列的問號在這裡也要有：把猜測捲進總數時，捲出來的不能變成事實。
 // （這段在 template literal 裡，註解不能用反引號 —— 會把字串提前結束。）
-function titleOf(projects) {
+function titleOf(projects, nowMs) {
   const sessions = []
   for (const p of projects) {
     for (const s of p.sessions || []) sessions.push(s)
   }
-  const pick = (k) => sessions.filter((s) => statusOf(s) === k)
+  const pick = (k) => sessions.filter((s) => statusOf(s, nowMs) === k)
   const say = (list, word, color) =>
     ({ word: list.length + ' ' + word + (list.some((s) => s.lifecycleConfidence === 'low') ? '?' : ''), color })
   const crashed = pick('crashed')
@@ -105,6 +111,8 @@ function titleOf(projects) {
     const verified = crashed.some((s) => s.lifecycleConfidence !== 'low')
     return say(crashed, '中斷', verified ? DOT.crashed : DOT.guessedCrash)
   }
+  const done = pick('done')
+  if (done.length > 0) return say(done, '跑完', DOT.done)
   const busy = pick('busy')
   if (busy.length > 0) return say(busy, '在跑', DOT.busy)
   const idle = pick('idle')
@@ -197,7 +205,7 @@ function viewOf(output, error, nowMs) {
   const projects = board.projects
   return {
     errorText: null,
-    title: titleOf(projects),
+    title: titleOf(projects, nowMs),
     rows: projects.map((p) => rowOf(p, nowMs)),
     // 「沒有找到 session」是錯的：session 通常還在，只是被時間窗口、
     // 非 git repo、或 helm hide 濾掉了。照這句話去找會找錯方向。

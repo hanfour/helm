@@ -116,10 +116,11 @@ test('pinned 專案顯示釘選記號', () => {
 })
 
 test('低信心的判定帶問號，不把猜測講成事實', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderSwiftBar(board([proj({
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'low' })],
   })]), OPTS)
-  assert.match(out, /●\?/)
+  assert.match(out, /✕\?/)
 })
 
 test('busy 的 session 顯示此刻在跑什麼 —— 這正是 hook 存在的理由', () => {
@@ -613,7 +614,8 @@ test('低信心的「已結束」不能講得像確定的 —— helm 其實不�
       sess({ sessionId: 'codexlow-0000-0000-0000-000000000000', adapterId: 'codex', lifecycle: 'ended_clean', lifecycleConfidence: 'low' }),
     ],
   })]), OPTS)
-  const line = body(out).split('\n').find((l) => l.includes('●?')) ?? ''
+  // ended 的形狀是 . 不是 ●。
+  const line = body(out).split('\n').find((l) => l.includes('.?')) ?? ''
   assert.doesNotMatch(line, /已結束/, `低信心不該講「已結束」：${line}`)
   assert.match(line, /不確定|無法確認|沒有動靜/, line)
 })

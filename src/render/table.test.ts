@@ -94,11 +94,12 @@ test('全部 session 都結束的專案不畫圓點', () => {
 })
 
 test('低信心的專案狀態帶問號，不把猜測講成事實', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderTable(res([proj({
     aggregateStatus: 'crashed',
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'low' })],
   })]), opts)
-  assert.match(out, /●\?/)
+  assert.match(out, /✕\?/)
 })
 
 test('高信心的專案狀態不帶問號', () => {

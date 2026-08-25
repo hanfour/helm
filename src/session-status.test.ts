@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregateStatus, isUnearnedClaim, statusOf } from './session-status.ts'
+import { DONE_WINDOW_MS, aggregateStatus, isUnearnedClaim, statusOf } from './session-status.ts'
 import type { SessionState } from './types.ts'
+
+const NOW = 1_700_000_000_000
 
 const s = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'x', cwd: '/p', pid: 1, procStart: null,
@@ -12,23 +14,74 @@ const s = (over: Partial<SessionState>): SessionState => ({
 })
 
 test('running + busy → busy', () => {
-  assert.equal(statusOf(s({ lifecycle: 'running', nativeStatus: 'busy' })), 'busy')
+  assert.equal(statusOf(s({ lifecycle: 'running', nativeStatus: 'busy' }), NOW), 'busy')
 })
 
 test('running + idle → idle', () => {
-  assert.equal(statusOf(s({ lifecycle: 'running', nativeStatus: 'idle' })), 'idle')
+  assert.equal(statusOf(s({ lifecycle: 'running', nativeStatus: 'idle' }), NOW), 'idle')
 })
 
 test('running 但沒有 nativeStatus → idle（保守假設在等輸入）', () => {
-  assert.equal(statusOf(s({ lifecycle: 'running', nativeStatus: null })), 'idle')
+  assert.equal(statusOf(s({ lifecycle: 'running', nativeStatus: null }), NOW), 'idle')
 })
 
 test('crashed → crashed，不受 nativeStatus 影響', () => {
-  assert.equal(statusOf(s({ lifecycle: 'crashed', nativeStatus: 'busy' })), 'crashed')
+  assert.equal(statusOf(s({ lifecycle: 'crashed', nativeStatus: 'busy' }), NOW), 'crashed')
 })
 
 test('ended_clean → ended', () => {
-  assert.equal(statusOf(s({ lifecycle: 'ended_clean' })), 'ended')
+  assert.equal(statusOf(s({ lifecycle: 'ended_clean' }), NOW), 'ended')
+})
+
+test('registry 說閒著且在窗口內 → done', () => {
+  assert.equal(
+    statusOf(s({ nativeStatus: 'idle', idleSince: NOW - 60_000 }), NOW),
+    'done',
+  )
+})
+
+test('窗口外 → idle', () => {
+  assert.equal(
+    statusOf(s({ nativeStatus: 'idle', idleSince: NOW - DONE_WINDOW_MS - 1 }), NOW),
+    'idle',
+  )
+})
+
+test('沒看到它閒著就不宣告跑完了', () => {
+  // nativeStatus 為 null 的意思是「helm 沒看到它忙」，不是「helm 看到它閒」。
+  assert.equal(
+    statusOf(s({ nativeStatus: null, idleSince: NOW - 60_000 }), NOW),
+    'idle',
+  )
+})
+
+test('沒有 idleSince 就不宣告跑完了', () => {
+  assert.equal(statusOf(s({ nativeStatus: 'idle', idleSince: null }), NOW), 'idle')
+})
+
+test('idleSince 在未來（時鐘壞掉）→ idle，不是 done', () => {
+  assert.equal(
+    statusOf(s({ nativeStatus: 'idle', idleSince: NOW + 600_000 }), NOW),
+    'idle',
+  )
+})
+
+test('idleSince 為 0 → idle', () => {
+  assert.equal(statusOf(s({ nativeStatus: 'idle', idleSince: 0 }), NOW), 'idle')
+})
+
+test('crashed 蓋過 done', () => {
+  assert.equal(
+    statusOf(s({ lifecycle: 'crashed', nativeStatus: 'idle', idleSince: NOW - 60_000 }), NOW),
+    'crashed',
+  )
+})
+
+test('ended_clean 蓋過 done', () => {
+  assert.equal(
+    statusOf(s({ lifecycle: 'ended_clean', nativeStatus: 'idle', idleSince: NOW - 60_000 }), NOW),
+    'ended',
+  )
 })
 
 test('聚合優先序：crashed 蓋過 busy', () => {
@@ -37,7 +90,7 @@ test('聚合優先序：crashed 蓋過 busy', () => {
       s({ lifecycle: 'running', nativeStatus: 'busy' }),
       s({ lifecycle: 'crashed' }),
       s({ lifecycle: 'ended_clean' }),
-    ]),
+    ], NOW),
     'crashed',
   )
 })
@@ -47,7 +100,7 @@ test('聚合優先序：busy 蓋過 idle', () => {
     aggregateStatus([
       s({ lifecycle: 'running', nativeStatus: 'idle' }),
       s({ lifecycle: 'running', nativeStatus: 'busy' }),
-    ]),
+    ], NOW),
     'busy',
   )
 })
@@ -57,23 +110,47 @@ test('聚合優先序：idle 蓋過 ended', () => {
     aggregateStatus([
       s({ lifecycle: 'ended_clean' }),
       s({ lifecycle: 'running', nativeStatus: 'idle' }),
-    ]),
+    ], NOW),
     'idle',
   )
 })
 
+test('聚合優先序：done 蓋過 busy', () => {
+  assert.equal(
+    aggregateStatus([
+      s({ nativeStatus: 'busy' }),
+      s({ nativeStatus: 'idle', idleSince: NOW - 60_000 }),
+    ], NOW),
+    'done',
+  )
+})
+
+test('聚合優先序：crashed 蓋過 done', () => {
+  assert.equal(
+    aggregateStatus([
+      s({ lifecycle: 'crashed' }),
+      s({ nativeStatus: 'idle', idleSince: NOW - 60_000 }),
+    ], NOW),
+    'crashed',
+  )
+})
+
 test('全部結束時聚合為 null —— 不畫圓點，減少視覺噪音', () => {
-  assert.equal(aggregateStatus([s({ lifecycle: 'ended_clean' })]), null)
+  assert.equal(aggregateStatus([s({ lifecycle: 'ended_clean' })], NOW), null)
+})
+
+test('全部結束時聚合回 null', () => {
+  assert.equal(aggregateStatus([s({ lifecycle: 'ended_clean' })], NOW), null)
 })
 
 test('沒有 session 時聚合為 null', () => {
-  assert.equal(aggregateStatus([]), null)
+  assert.equal(aggregateStatus([], NOW), null)
 })
 
 test('aggregateStatus 不修改輸入', () => {
   const input = [s({ lifecycle: 'crashed' }), s({ lifecycle: 'ended_clean' })]
   const snapshot = structuredClone(input)
-  aggregateStatus(input)
+  aggregateStatus(input, NOW)
   assert.deepEqual(input, snapshot)
 })
 
