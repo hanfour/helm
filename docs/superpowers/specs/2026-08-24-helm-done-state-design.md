@@ -177,7 +177,7 @@ transcript 的每一個對話行都有頂層 `entrypoint` 欄位。registry 也�
 
 讀法必須是逐行 `JSON.parse` 取頂層欄位，不能拿正則掃位元組。正則今天在這台機器上 0 次誤中，但那是意外不是設計：使用者對話內容裡的引號在 JSON 行裡是跳脫的 `\"`，所以 `"entrypoint"` 對不上。會中的是同一行裡另一個真的、沒跳脫的 `entrypoint` 鍵，例如工具呼叫的參數，而 helm 自己這幾天正在討論這個欄位。構造驗證顯示切點決定答案：同一行被檔尾窗口從 `message` 切開之後，正則會讀到 `sdk-ts` 而正確答案是 `cli`。
 
-窗口大小的量測（898 個檔，Node，逐行 `JSON.parse`，暖快取）：
+窗口大小的量測（898 個檔，Node，逐行 `JSON.parse`，暖快取；這是設計階段用來比較各種窗口大小相對耗時的 bench，不是對出貨那份實作量的數字）：
 
 | 讀法 | 檔尾命中 | 退檔頭再中 | 讀不到 | 耗時 |
 | --- | --- | --- | --- | --- |
@@ -189,9 +189,9 @@ transcript 的每一個對話行都有頂層 `entrypoint` 欄位。registry 也�
 
 採 32 KB，不需要檔頭 fallback。8 KB 比 32 KB 慢，因為它逼出 157 次退檔頭，而檔頭那一讀要跨過第一行的 attachment：`entrypoint` 幾乎都落在第 2 或第 3 行，但讀到它的 byte 位置中位是 4.5 KB、p90 是 153 KB、最大 3.9 MB。
 
-冷快取第一次是 237.9 ms，單獨就吃掉 `helm menu` 的 200 ms 預算。SwiftBar 每 5 秒跑一次會一直保溫，所以影響僅限開機後第一次。
+上面這張表決定窗口大小該選多少，32 KB 那一列的結論不變，但冷快取的數字不能沿用這裡：那組數字量的是檔尾 8 KB 加補讀檔頭這個後來被否決的方案，不是出貨的 `readEntrypoint`（32 KB、不補讀檔頭）。對出貨那份實作實測（899 個檔）：暖跑三次穩定落在 59 到 68 ms，冷跑（開機後第一次）303.3 ms。SwiftBar 每 5 秒跑一次會一直保溫，所以冷跑的影響僅限開機後第一次。
 
-暖快取的 52.9 ms 加在目前約 130 ms 的 `helm status` 上是 183 ms，離 200 ms 只剩 17 ms。所以快取是前提不是優化。快取不放 `cache/store.ts`：該檔的 `writeCache` 目前只有 `cli/brief-source.ts:69` 一個呼叫端（LLM 路徑，一次 57 到 86 秒），是 read-modify-write 且沒有版本檢查，讓 `helm menu` 每 5 秒寫它會蓋掉剛產生的簡報。抄 `adapters/codex/meta.ts:112-190` 的形狀寫成獨立的 `~/.helm/cc-meta.json`：只快取成功、dirty 才寫、`writeAtomic` 用 pid 命名 temp。key 用 sessionId 加 transcript 路徑，檔案 size 縮小時作廢。
+暖跑加在目前約 130 ms 的 `helm status` 上是約 189 到 198 ms，離 200 ms 只剩 2 到 11 ms，比設計階段估的 17 ms 更緊。所以快取是前提不是優化。快取不放 `cache/store.ts`：該檔的 `writeCache` 目前只有 `cli/brief-source.ts:69` 一個呼叫端（LLM 路徑，一次 57 到 86 秒），是 read-modify-write 且沒有版本檢查，讓 `helm menu` 每 5 秒寫它會蓋掉剛產生的簡報。抄 `adapters/codex/meta.ts:112-190` 的形狀寫成獨立的 `~/.helm/cc-meta.json`：只快取成功、dirty 才寫、`writeAtomic` 用 pid 命名 temp。key 用 sessionId 加 transcript 路徑，檔案 size 縮小時作廢。
 
 ### 4.3 Codex 怎麼判斷
 
@@ -438,7 +438,7 @@ session 名稱來自 registry 的 `nameSource`，是 AI 從使用者內容生出
 
 `statusOf` 多兩個比較與一個減法，`helm status` 目前的行程內部量測是約 130 ms，這個改動量不到量測誤差。
 
-讀 `entrypoint` 是這份規格唯一有量級的成本：898 個檔、檔尾 32 KB、逐行 `JSON.parse`，暖快取 52.9 ms、冷快取第一次 237.9 ms。暖的加上 130 ms 是 183 ms，離 `helm menu` 每 5 秒一次的 200 ms 預算剩 17 ms，所以 §4.2 的獨立快取是前提不是優化。實際掃的檔案數比 898 少，活動窗口已經先濾過一輪。
+讀 `entrypoint` 是這份規格唯一有量級的成本。對出貨那份實作實測：899 個檔、檔尾 32 KB、逐行 `JSON.parse`，暖跑 59 到 68 ms、冷跑（開機後第一次）303.3 ms。暖的加上 130 ms 是約 189 到 198 ms，離 `helm menu` 每 5 秒一次的 200 ms 預算只剩 2 到 11 ms，所以 §4.2 的獨立快取是前提不是優化。實際掃的檔案數比 899 少，活動窗口已經先濾過一輪。
 
 活著的 session 從 registry 拿 `entrypoint`，不必讀檔。
 

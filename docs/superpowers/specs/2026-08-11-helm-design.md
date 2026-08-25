@@ -147,7 +147,7 @@ queue-operation 246 / file-history-snapshot 120 / file-history-delta 26
 
 **慢速路徑讀全部內容**：產生交接簡報、展開工具呼叫時間軸時讀，並以 byte offset 支援增量續讀。
 
-**快速路徑讀檔尾一小段**：這裡原本只做 stat、不讀內容，這條規則被打破了。為了取得頂層 `entrypoint` 欄位（判斷這個 session 是使用者自己開的還是程式呼叫的，見 §5.1 的 `origin` 欄位），每個 transcript 讀檔尾 32 KB，逐行 `JSON.parse` 取值。不用正則掃位元組：使用者對話內容裡的引號在 JSON 行裡是跳脫的 `\"`，正則抓的會是同一行裡另一個沒跳脫的 `entrypoint` 鍵，例如工具呼叫的參數。結果快取在 `~/.helm/cc-meta.json`，只在檔案變小（換了一個檔）時作廢；活著的 session 直接從註冊表拿 `entrypoint`，不必讀檔。實測 2026-08-25（898 個檔）：暖快取 52.9 ms，冷快取（開機後第一次）237.9 ms。選單列刷新仍然不整檔讀 transcript，讀的只有這固定 32 KB 的窗口。
+**快速路徑讀檔尾一小段**：這裡原本只做 stat、不讀內容，這條規則被打破了。為了取得頂層 `entrypoint` 欄位（判斷這個 session 是使用者自己開的還是程式呼叫的，見 §5.1 的 `origin` 欄位），每個 transcript 讀檔尾 32 KB，逐行 `JSON.parse` 取值。不用正則掃位元組：使用者對話內容裡的引號在 JSON 行裡是跳脫的 `\"`，正則抓的會是同一行裡另一個沒跳脫的 `entrypoint` 鍵，例如工具呼叫的參數。結果快取在 `~/.helm/cc-meta.json`，只在檔案變小（換了一個檔）時作廢；活著的 session 直接從註冊表拿 `entrypoint`，不必讀檔。對出貨的這份實作實測：899 個檔，暖跑三次穩定落在 59 到 68 ms，冷跑（開機後第一次）約 303 ms。選單列刷新仍然不整檔讀 transcript，讀的只有這固定 32 KB 的窗口。
 
 **實測確立**：transcript **不含任何 session 結束標記** —— 已結束 session 的檔案末尾就只是一筆普通的 `assistant` 記錄。因此 lifecycle 判定不得依賴 transcript 內容，只能依賴 §4.1 的註冊表行為與 §4.3 的 live 檔（見 §6）。
 
@@ -225,7 +225,7 @@ interface AgentAdapter {
 }
 ```
 
-`discoverSessions` 有效能契約：**不得整檔解析 transcript，不得發網路請求**。選單列每 5 秒呼叫它。這條規則要擋的是「熱路徑上解析整份 transcript」——5 秒一次的頻率解析不了一份幾千行的檔案，這個顧慮沒有變。§4.2 的 `entrypoint` 讀取是這條規則下一個有界的例外：只讀檔尾 32 KB、只取一個欄位，結果快取在 `~/.helm/cc-meta.json`，實測 898 個檔暖跑只加 52.9 ms。有界的例外跟「整檔讀」是兩件事，不是這條規則鬆動了。
+`discoverSessions` 有效能契約：**不得整檔解析 transcript，不得發網路請求**。選單列每 5 秒呼叫它。這條規則要擋的是「熱路徑上解析整份 transcript」——5 秒一次的頻率解析不了一份幾千行的檔案，這個顧慮沒有變。§4.2 的 `entrypoint` 讀取是這條規則下一個有界的例外：只讀檔尾 32 KB、只取一個欄位，結果快取在 `~/.helm/cc-meta.json`，實測 899 個檔暖跑只加 59 到 68 ms。有界的例外跟「整檔讀」是兩件事，不是這條規則鬆動了。
 
 `DiscoveredSession`（`SessionState` 的基礎型別）新增兩個欄位：
 
