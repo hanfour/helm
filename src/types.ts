@@ -3,6 +3,8 @@ import type { TaskStatus } from './task-status.ts'
 export type Lifecycle = 'running' | 'ended_clean' | 'crashed'
 export type Confidence = 'high' | 'low'
 export type NativeStatus = 'busy' | 'idle'
+/** 這個 session 是使用者開的、程式開的，還是判斷不出來。 */
+export type SessionOrigin = 'interactive' | 'programmatic' | 'unknown'
 
 /** One raw ~/.claude/sessions/<PID>.json file. */
 export interface RegistryEntry {
@@ -15,6 +17,8 @@ export interface RegistryEntry {
   name: string
   status: NativeStatus | null
   updatedAt: number
+  /** Claude Code 寫的，說明這個 session 怎麼開的。舊版沒有這個欄位。 */
+  entrypoint: string | null
 }
 
 /** A session found by an adapter, before lifecycle is decided. */
@@ -29,6 +33,7 @@ export interface DiscoveredSession {
   nativeStatus: NativeStatus | null
   kind: string
   name: string
+  origin: SessionOrigin
   transcriptPath: string | null
   /**
    * Carried from the directory scan that already stat'ed this file. Null when

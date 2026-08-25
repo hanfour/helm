@@ -22,7 +22,8 @@ const NOW = Date.UTC(2026, 7, 11, 12, 0, 0)
 const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'aaaa1111-0000-1111-2222-333344445555',
   cwd: '/nonexistent', pid: null, procStart: null, startedAt: 0, updatedAt: 0,
-  nativeStatus: null, kind: 'interactive', name: '', transcriptPath: null, transcriptMtimeMs: null,
+  nativeStatus: null, kind: 'interactive', name: '', origin: 'interactive',
+  transcriptPath: null, transcriptMtimeMs: null,
   lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
 })
 

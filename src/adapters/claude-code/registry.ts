@@ -23,6 +23,7 @@ const RegistrySchema = z.object({
   // ("shell") beyond the two we model, and will add more over time.
   status: z.enum(['busy', 'idle']).nullable().catch(null),
   updatedAt: z.number().default(0),
+  entrypoint: z.string().optional(),
 }).passthrough()
 
 export interface RegistryReadResult {
@@ -68,6 +69,7 @@ function parseOne(file: string): RegistryEntry | null {
       name: d.name,
       status: d.status,
       updatedAt: d.updatedAt,
+      entrypoint: d.entrypoint ?? null,
     }
   } catch {
     // Degrade to null (counted as `invalid`), don't throw. Two things land

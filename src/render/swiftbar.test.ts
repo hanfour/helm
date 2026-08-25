@@ -11,8 +11,8 @@ const OPTS = { nowMs: NOW, helmBin: '/u/.local/bin/helm' }
 const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'abcdef12-3456-7890-abcd-ef1234567890',
   cwd: '/u/proj', pid: 1, procStart: null, startedAt: 0, updatedAt: NOW - 5 * 60_000,
-  nativeStatus: 'idle', kind: 'interactive', name: '', transcriptPath: null,
-  transcriptMtimeMs: null, lifecycle: 'running', lifecycleConfidence: 'high',
+  nativeStatus: 'idle', kind: 'interactive', name: '', origin: 'interactive',
+  transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running', lifecycleConfidence: 'high',
   live: null, taskStatus: null, ...over,
 })
 

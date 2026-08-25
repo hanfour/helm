@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HelmPaths } from '../../paths.ts'
 import type { DiscoveredSession, RegistryEntry } from '../../types.ts'
+import { originOfEntrypoint } from './origin.ts'
 import { readRegistry } from './registry.ts'
 import { scanTranscripts, type TranscriptFile } from './scan.ts'
 import { createSubdirReader, resolveSlug, slugifyCwd } from './slug.ts'
@@ -108,6 +109,7 @@ function fromRegistry(
     nativeStatus: e.status,
     kind: e.kind,
     name: e.name,
+    origin: originOfEntrypoint(e.entrypoint),
     // The direct lookup is the fallback for a transcript the scan could not
     // see at all — an unreadable project directory, or a race with Claude Code
     // creating the file between the scan and now.
@@ -143,6 +145,8 @@ function fromTranscript(
     nativeStatus: null,
     kind: 'interactive',
     name: '',
+    // 已結束的 session 沒有 registry，值在 Task 3 由 transcript 補上。
+    origin: 'unknown',
     transcriptPath: t.path,
     transcriptMtimeMs: t.mtimeMs,
   }]

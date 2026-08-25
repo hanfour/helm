@@ -7,6 +7,7 @@ import type { SessionState } from '../types.ts'
 const sess = (over: Partial<SessionState> & { sessionId: string }): SessionState => ({
   adapterId: 'claude-code', cwd: '/p/a', pid: null, procStart: null, startedAt: 0,
   updatedAt: 0, nativeStatus: null, kind: 'interactive', name: '',
+  origin: 'interactive',
   transcriptPath: `/t/${over.sessionId}.jsonl`, transcriptMtimeMs: null,
   lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null,
   taskStatus: null, ...over,

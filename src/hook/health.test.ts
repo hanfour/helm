@@ -21,6 +21,7 @@ const DAY = 86_400_000
 const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 's', cwd: '/p', pid: null, procStart: null,
   startedAt: 0, updatedAt: NOW, nativeStatus: null, kind: 'interactive', name: '',
+  origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'ended_clean',
   lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
 })
