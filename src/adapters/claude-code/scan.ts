@@ -8,6 +8,7 @@ export interface TranscriptFile {
   path: string
   mtimeMs: number
   birthtimeMs: number
+  sizeBytes: number
 }
 
 const EXT = '.jsonl'
@@ -53,6 +54,7 @@ export function scanTranscripts(
         path,
         mtimeMs: stats.mtimeMs,
         birthtimeMs: stats.birthtimeMs,
+        sizeBytes: stats.size,
       }]
     })
   })
@@ -79,10 +81,10 @@ function entries(dir: string): Dirent[] {
   }
 }
 
-function statOf(path: string): { mtimeMs: number; birthtimeMs: number } | null {
+function statOf(path: string): { mtimeMs: number; birthtimeMs: number; size: number } | null {
   try {
     const s = statSync(path)
-    return { mtimeMs: s.mtimeMs, birthtimeMs: s.birthtimeMs }
+    return { mtimeMs: s.mtimeMs, birthtimeMs: s.birthtimeMs, size: s.size }
   } catch {
     // The file can vanish between readdir and stat; that is a normal race with
     // Claude Code, not an error worth surfacing.

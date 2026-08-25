@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HelmPaths } from '../../paths.ts'
 import type { DiscoveredSession, RegistryEntry } from '../../types.ts'
-import { readEntrypoint } from './entrypoint.ts'
+import { loadEntrypointCache, resolveEntrypoint, type EntrypointCache } from './cc-meta.ts'
 import { originOfEntrypoint } from './origin.ts'
 import { readRegistry } from './registry.ts'
 import { scanTranscripts, type TranscriptFile } from './scan.ts'
@@ -33,6 +33,8 @@ export interface DiscoverDeps {
   subdirs: (dir: string) => readonly string[]
   /** Collapses casing and symlink differences so two sources agree on one path. */
   canonicalPath: (path: string) => string
+  /** entrypoint 的快取。呼叫端負責在收集結束後 flush。 */
+  entrypointCache: EntrypointCache
 }
 
 /**
@@ -56,7 +58,7 @@ export interface DiscoverDeps {
 export function discoverClaudeCode(
   paths: HelmPaths,
   opts: DiscoverOptions,
-  deps: DiscoverDeps = defaultDeps(),
+  deps: DiscoverDeps = defaultDeps(join(paths.helmHome, 'cc-meta.json')),
 ): DiscoverResult {
   const { entries, invalid } = readRegistry(paths.claudeSessions)
   // The window is a scan bound *and* a display rule, and the two must agree on
@@ -82,8 +84,9 @@ export function discoverClaudeCode(
   const known = new Set(entries.map((e) => e.sessionId))
   const historical = transcripts
     .filter((t) => !known.has(t.sessionId))
-    .flatMap((t) => fromTranscript(t, resolved, canonical))
+    .flatMap((t) => fromTranscript(t, resolved, canonical, deps.entrypointCache))
 
+  deps.entrypointCache.flush()
   return {
     sessions: [...live, ...historical].toSorted((a, b) => b.updatedAt - a.updatedAt),
     invalid,
@@ -129,6 +132,7 @@ function fromTranscript(
   t: TranscriptFile,
   resolved: (slug: string) => string | null,
   canonical: (path: string) => string,
+  cache: EntrypointCache,
 ): DiscoveredSession[] {
   const cwd = resolved(t.slug)
   // An unresolvable slug means no such directory exists any more (temp dirs,
@@ -146,7 +150,7 @@ function fromTranscript(
     nativeStatus: null,
     kind: 'interactive',
     name: '',
-    origin: originOfEntrypoint(readEntrypoint(t.path)),
+    origin: originOfEntrypoint(resolveEntrypoint(t.path, t.sizeBytes, cache)),
     transcriptPath: t.path,
     transcriptMtimeMs: t.mtimeMs,
   }]
@@ -171,8 +175,12 @@ function findTranscript(projectsDir: string, cwd: string, sessionId: string): st
   return existsSync(candidate) ? candidate : null
 }
 
-function defaultDeps(): DiscoverDeps {
-  return { subdirs: createSubdirReader(), canonicalPath: canonicalPath }
+function defaultDeps(cacheFile: string): DiscoverDeps {
+  return {
+    subdirs: createSubdirReader(),
+    canonicalPath: canonicalPath,
+    entrypointCache: loadEntrypointCache(cacheFile),
+  }
 }
 
 /**

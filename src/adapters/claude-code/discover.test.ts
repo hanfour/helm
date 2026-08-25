@@ -5,16 +5,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolvePaths } from '../../paths.ts'
 import { discoverClaudeCode, type DiscoverDeps } from './discover.ts'
+import type { EntrypointCache } from './cc-meta.ts'
 import { tempDir } from '../../temp-dir.ts'
 
 const NOW = Date.UTC(2026, 7, 11, 12, 0, 0)
 const DAY = 86_400_000
 const OPTS = { windowDays: 14, nowMs: NOW, alwaysInclude: [] as string[] }
 
+/** In-memory 假快取，測試不該碰真的快取檔。 */
+const noCache = (): EntrypointCache => {
+  const m = new Map<string, { entrypoint: string; sizeBytes: number }>()
+  return { get: (k) => m.get(k), set: (k, v) => { m.set(k, v) }, flush: () => {} }
+}
+
 /** Keeps the merge logic under test instead of the real filesystem layout. */
 const deps = (tree: Record<string, string[]> = {}): DiscoverDeps => ({
   subdirs: (dir) => tree[dir] ?? [],
   canonicalPath: (p) => p,
+  entrypointCache: noCache(),
 })
 
 interface TranscriptSpec {
@@ -197,6 +205,7 @@ test('cwd 經過正規化，讓註冊表與 transcript 落在同一個專案', (
   const found = discoverClaudeCode(resolvePaths({ home }), OPTS, {
     subdirs: (dir) => TREE[dir as keyof typeof TREE] ?? [],
     canonicalPath: (p) => p.toLowerCase(),
+    entrypointCache: noCache(),
   })
   assert.equal(new Set(found.sessions.map((s) => s.cwd)).size, 1)
 })
