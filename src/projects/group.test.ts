@@ -14,7 +14,7 @@ const sess = (over: Partial<SessionState>): SessionState => ({
 })
 
 const deps = {
-  prefs: { version: 1 as const, projects: {} },
+  prefs: { version: 1 as const, projects: {}, showProgrammatic: false },
   nowMs: NOW,
   cwdExists: () => true,
   isGitRepo: () => true,
@@ -60,6 +60,7 @@ test('專案排序：pinned 優先，其次依 lastActivityMs 由新到舊', () 
       prefs: {
         version: 1,
         projects: { '/Users/testuser/pinned': { pinned: true, hidden: false } },
+        showProgrammatic: false,
       },
     },
   )

@@ -9,6 +9,7 @@ import { spawnPrRefresh } from '../remote/spawn.ts'
 import { queryProcesses, type ProcessProbe } from '../adapters/claude-code/processes.ts'
 import type { Board } from '../board.ts'
 import { resolvePaths, type HelmPaths } from '../paths.ts'
+import { keepSession } from '../projects/filter-origin.ts'
 import { groupIntoProjects } from '../projects/group.ts'
 import { ACTIVITY_WINDOW_DAYS } from '../projects/include.ts'
 import { readPrefs } from '../projects/prefs.ts'
@@ -32,6 +33,7 @@ export function collectStatus(
    * this project.
    */
   spawnRefresh: (paths: HelmPaths) => void = spawnPrRefresh,
+  includeAll = false,
 ): Board {
   const { prefs, health: prefsHealth } = readPrefs(paths.prefsFile)
   // Pinned projects are exempt from the window (spec §7), so each scan has to
@@ -71,8 +73,13 @@ export function collectStatus(
 
   // 掛在分組之前，這樣每個呈現面拿到的 session 都已經帶著任務狀態。
   const withTask = attachTaskStatus(states, paths.cacheFile)
+  // 過濾在這裡而不在 adapter 裡：`group.ts:26-29` 的註解寫過理由，adapter 要
+  // 對使用者偏好保持無知，而 `--all` 就是使用者偏好。兩個 adapter 判斷的欄位
+  // 不同，寫進 adapter 會讓它們悄悄分歧。
+  const showAll = includeAll || prefs.showProgrammatic
+  const visible = withTask.filter((s) => keepSession(s, showAll))
 
-  const projects = groupIntoProjects(withTask, {
+  const projects = groupIntoProjects(visible, {
     prefs,
     nowMs,
     cwdExists: existsSync,
@@ -106,7 +113,8 @@ function mtimeMs(path: string): number | null {
 
 export function runStatus(argv: readonly string[]): number {
   const now = Date.now()
-  const result = collectStatus(currentPaths(), now)
+  const all = argv.includes('--all')
+  const result = collectStatus(currentPaths(), now, queryProcesses, spawnPrRefresh, all)
   const output = argv.includes('--json')
     ? `${JSON.stringify(result, null, 2)}\n`
     : renderTable(result, { color: useColor(argv), nowMs: now })
