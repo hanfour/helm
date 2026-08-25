@@ -251,6 +251,29 @@ test('每一種狀態畫成它自己的顏色 —— 對調要抓得到', () => 
   assert.equal(dotOf('ended'), null, "aggregateStatus 永遠不會是 'ended'")
 })
 
+test('桌面的點用形狀分狀態，不是只有顏色', () => {
+  // rowOf 的 shape 欄位要對四種狀態給出四個不同的字符，不能還是四個同色
+  // 不同的圓 —— 紅綠色盲下 busy 的綠 ● 與 crashed 的紅 ● 是同一個東西。
+  const shapeOf = (aggregateStatus: string) =>
+    (view(board({ projects: [proj({ aggregateStatus })] })) as
+      unknown as { rows: { shape: string }[] }).rows[0]?.shape
+  const shapes = new Set(['crashed', 'done', 'busy', 'idle'].map((k) => shapeOf(k)))
+  assert.equal(shapes.size, 4, [...shapes].join('、'))
+})
+
+test('低信心用 ? 後綴，不佔用形狀', () => {
+  // 形狀讓給狀態之後，信心跟選單列與終端機一樣掛問號，不能反過來讓信心
+  // 高低換出不同的形狀 —— 那樣使用者連狀態本身都認不出來。
+  const rowOf = (sessions: unknown[]) =>
+    (view(board({ projects: [proj({ aggregateStatus: 'crashed', sessions })] })) as
+      unknown as { rows: { shape: string; uncertain: boolean }[] }).rows[0]
+  const low = rowOf([{ nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'low' }])
+  const high = rowOf([{ nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'high' }])
+  assert.equal(low?.shape, high?.shape, '信心不該換形狀，一樣是中斷的 ✕')
+  assert.equal(low?.uncertain, true)
+  assert.equal(high?.uncertain, false)
+})
+
 test('標題把 done 排在 crashed 之後、busy 之前', () => {
   const doneWord = (view(board({
     projects: [proj({ aggregateStatus: 'done' }), proj({ aggregateStatus: 'busy' })],

@@ -76,6 +76,22 @@ function dotOf(status) {
   return DOT[status] || null
 }
 
+// 跟終端機的 glyphs.ts 同一套形狀 —— 兩份表要同步，改一邊記得改另一邊。
+// 形狀是主要編碼，顏色是備援：這個面原本四種狀態全是 ●，只靠顏色分，
+// 而紅綠色盲下 busy 的綠與 crashed 的紅是同一個東西，偏偏那正是嚴重度
+// 最高與最不需要理會的兩端。aggregateStatus 沒有 'ended' 這個值（見上面
+// statusOf 的註解），所以這裡不必列 —— 全部結束時 rows 早就把它濾掉了。
+const SHAPE = {
+  crashed: '✕',
+  done: '◆',
+  busy: '●',
+  idle: '○',
+}
+
+function shapeOf(status) {
+  return SHAPE[status] || '○'
+}
+
 // session-status.ts 的 statusOf 的複本 —— 這個檔案是 Übersicht 直接載入的
 // 獨立模組，import 不進來。兩份定義分岔會讓桌面與選單列說出不同的數字，
 // 所以 widget.test.ts 有一條測試拿兩邊的標題逐案比對。
@@ -175,6 +191,7 @@ function rowOf(p, nowMs) {
     key: p.path || p.name,
     name: p.name,
     dot: dotOf(p.aggregateStatus),
+    shape: shapeOf(p.aggregateStatus),
     uncertain: isUncertain(p),
     pin: p.pinned ? '📌' : '',
     when: ago(p.lastActivityMs, nowMs),
@@ -343,7 +360,7 @@ export const render = ({ output, error }) => {
       {view.rows.map((r) => (
         <div key={r.key} style={{ marginTop: '6px' }}>
           <div style={row}>
-            <span style={{ color: r.dot || 'transparent' }}>{r.uncertain ? '◍' : '●'}</span>
+            <span style={{ color: r.dot || 'transparent' }}>{r.shape}{r.uncertain ? '?' : ''}</span>
             <span style={{ flex: 1, ...clip }}>{r.pin}{r.pin ? ' ' : ''}{r.name}</span>
             <span style={dim}>{r.when}</span>
           </div>
