@@ -9,6 +9,8 @@ import { displayWidth, padTo } from './width.ts'
 export interface RenderOptions {
   color: boolean
   nowMs: number
+  /** `--all`：不過濾、不收合。 */
+  all: boolean
 }
 
 /**
@@ -47,7 +49,8 @@ const GAP = '  '
  * solve. `helm sessions <project>` drills down when they actually want it.
  */
 export function renderTable(board: Board, opts: RenderOptions): string {
-  const { projects, invalid } = board
+  const { invalid } = board
+  const projects = board.projects.toSorted(byPinnedThenStatusThenRecent)
   const warning = renderInvalidWarning(invalid, opts) + renderPrefsWarning(board, opts)
   if (projects.length === 0) {
     return `沒有找到符合條件的專案。\n（近 ${ACTIVITY_WINDOW_DAYS} 天內有活動、且是 git repo 的專案才會列出）\n${warning}`
@@ -58,6 +61,32 @@ export function renderTable(board: Board, opts: RenderOptions): string {
     .map((p, i) => renderRow(p, rows[i] as Cells, widths, opts))
     .join('\n')
   return `${body}\n${renderSummary(projects, opts)}\n${renderHint(opts)}${warning}`
+}
+
+/**
+ * 專案列的順序。null 是「底下每個 session 都結束了」，排最後。
+ */
+const SORT_ORDER: readonly (StatusKey | null)[] = ['crashed', 'done', 'busy', 'idle', 'ended', null]
+
+function statusRank(k: StatusKey | null): number {
+  const i = SORT_ORDER.indexOf(k)
+  // 認不得的值排在已知的全部之後，而不是插到最前面。
+  return i === -1 ? SORT_ORDER.length : i
+}
+
+/**
+ * 釘選在第一層。`include.ts:42` 讓釘選豁免 14 天活動窗口，也就是釘選的意思是
+ * 「不管規則怎麼算，這個要在」。同一個開關不能在納入那一層壓過系統判定、在
+ * 排序這一層被系統判定壓過。
+ *
+ * 只在這裡排。`groupIntoProjects` 維持時間排序，這樣選單列與桌面卡片的列不會
+ * 因為狀態改變而在使用者眼前跳位。
+ */
+function byPinnedThenStatusThenRecent(a: ProjectView, b: ProjectView): number {
+  if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+  const rank = statusRank(a.aggregateStatus) - statusRank(b.aggregateStatus)
+  if (rank !== 0) return rank
+  return b.lastActivityMs - a.lastActivityMs
 }
 
 interface Cells {

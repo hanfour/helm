@@ -25,7 +25,7 @@ const proj = (over: Partial<ProjectView>): ProjectView => {
   }
 }
 
-const opts = { color: false, nowMs: NOW }
+const opts = { color: false, nowMs: NOW, all: false }
 
 test('標頭顯示專案名與路徑', () => {
   const out = renderSessions(proj({}), opts)
@@ -104,7 +104,7 @@ test('color: false 時輸出不含任何 ESC', () => {
 })
 
 test('color: true 時輸出含 ESC', () => {
-  assert.ok(renderSessions(proj({}), { color: true, nowMs: NOW }).includes(ESC))
+  assert.ok(renderSessions(proj({}), { color: true, nowMs: NOW, all: false }).includes(ESC))
 })
 
 test('renderSessions 不修改輸入', () => {

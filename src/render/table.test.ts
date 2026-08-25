@@ -28,7 +28,7 @@ const proj = (over: Partial<ProjectView>): ProjectView => {
   }
 }
 
-const opts = { color: false, nowMs: NOW }
+const opts = { color: false, nowMs: NOW, all: false }
 
 const res = (projects: ProjectView[], invalid = 0): Board => ({ projects, invalid, prefsHealth: 'ok' as const, adapterFailures: [], prs: [], prDegraded: null })
 
@@ -152,7 +152,7 @@ test('color: false 時輸出不含任何 ESC', () => {
 })
 
 test('color: true 時輸出含 ESC', () => {
-  const out = renderTable(res([proj({})]), { color: true, nowMs: NOW })
+  const out = renderTable(res([proj({})]), { color: true, nowMs: NOW, all: false })
   assert.ok(out.includes(ESC))
 })
 
@@ -292,4 +292,28 @@ test('摘要不列出數量為零的狀態', () => {
   const summary = out.split('\n').find((l) => l.includes('個專案')) ?? ''
   assert.doesNotMatch(summary, / 0/, summary)
   assert.match(summary, /執行中 1/, summary)
+})
+
+test('跑完了的專案排在在跑的上面', () => {
+  const out = renderTable(res([
+    proj({ name: 'running', aggregateStatus: 'busy', lastActivityMs: NOW }),
+    proj({ name: 'finished', aggregateStatus: 'done', lastActivityMs: NOW - 120_000 }),
+  ]), opts)
+  assert.ok(out.indexOf('finished') < out.indexOf('running'))
+})
+
+test('釘選贏過狀態', () => {
+  const out = renderTable(res([
+    proj({ name: 'freshdone', aggregateStatus: 'done', lastActivityMs: NOW }),
+    proj({ name: 'pinnedidle', aggregateStatus: 'idle', pinned: true, lastActivityMs: NOW - 999_000 }),
+  ]), opts)
+  assert.ok(out.indexOf('pinnedidle') < out.indexOf('freshdone'))
+})
+
+test('同一組內按時間', () => {
+  const out = renderTable(res([
+    proj({ name: 'older', aggregateStatus: 'done', lastActivityMs: NOW - 600_000 }),
+    proj({ name: 'newer', aggregateStatus: 'done', lastActivityMs: NOW - 60_000 }),
+  ]), opts)
+  assert.ok(out.indexOf('newer') < out.indexOf('older'))
 })

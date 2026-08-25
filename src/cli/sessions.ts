@@ -25,6 +25,6 @@ export function runSessions(argv: readonly string[]): number {
   const hit = resolveOrReport(projects, query, (m) => process.stderr.write(m))
   if (hit === null) return 1
 
-  process.stdout.write(renderSessions(hit.project, { color: useColor(argv), nowMs: now }))
+  process.stdout.write(renderSessions(hit.project, { color: useColor(argv), nowMs: now, all }))
   return 0
 }

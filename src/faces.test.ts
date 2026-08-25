@@ -85,8 +85,8 @@ const doneBoard: Board = {
 }
 
 const menu = () => renderSwiftBar(board, { nowMs: NOW, helmBin: HELM })
-const table = () => renderTable(board, { color: false, nowMs: NOW })
-const sessions = () => renderSessions(project, { color: false, nowMs: NOW })
+const table = () => renderTable(board, { color: false, nowMs: NOW, all: false })
+const sessions = () => renderSessions(project, { color: false, nowMs: NOW, all: false })
 
 /** Runs the widget's own logic block, the way `widget.test.ts` does. */
 function widgetTitle(b: Board = board): { word: string; color: string } {
@@ -214,8 +214,8 @@ test('helm status 與桌面標題都不畫任務狀態', () => {
 
 test('沒有中斷時，四個面都說「跑完了」而不是「在跑」', () => {
   const m = renderSwiftBar(doneBoard, { nowMs: NOW, helmBin: HELM })
-  const t = renderTable(doneBoard, { color: false, nowMs: NOW })
-  const s = renderSessions(doneProject, { color: false, nowMs: NOW })
+  const t = renderTable(doneBoard, { color: false, nowMs: NOW, all: false })
+  const s = renderSessions(doneProject, { color: false, nowMs: NOW, all: false })
   const w = widgetTitle(doneBoard)
 
   for (const session of DONE_SESSIONS.filter((sess) => sess.sessionId.startsWith('d'))) {

@@ -117,7 +117,7 @@ export function runStatus(argv: readonly string[]): number {
   const result = collectStatus(currentPaths(), now, queryProcesses, spawnPrRefresh, all)
   const output = argv.includes('--json')
     ? `${JSON.stringify(result, null, 2)}\n`
-    : renderTable(result, { color: useColor(argv), nowMs: now })
+    : renderTable(result, { color: useColor(argv), nowMs: now, all })
   process.stdout.write(output)
   return 0
 }

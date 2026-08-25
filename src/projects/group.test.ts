@@ -121,3 +121,16 @@ test('不修改輸入的 session 陣列', () => {
   groupIntoProjects(input, deps)
   assert.deepEqual(input, snapshot)
 })
+
+test('groupIntoProjects 維持時間排序，狀態分組只在 renderTable 做', () => {
+  // 選單列每 5 秒重畫、桌面卡片每 10 秒重畫；狀態分組若混進這裡，兩個面的
+  // 列會在使用者眼前跳位，所以那個決定只能放在 renderTable。
+  const out = groupIntoProjects(
+    [
+      sess({ cwd: '/Users/testuser/a', updatedAt: NOW - 600_000, nativeStatus: 'idle', idleSince: NOW - 600_000 }),
+      sess({ cwd: '/Users/testuser/b', updatedAt: NOW, nativeStatus: 'busy' }),
+    ],
+    deps,
+  )
+  assert.equal(out[0]?.path, '/Users/testuser/b')
+})
