@@ -219,13 +219,13 @@ queue-operation 246 / file-history-snapshot 120 / file-history-delta 26
 ```ts
 interface AgentAdapter {
   readonly id: 'claude-code' | 'codex' | string
-  discoverSessions(): Promise<DiscoveredSession[]>          // 快速路徑，不讀 transcript
+  discoverSessions(): Promise<DiscoveredSession[]>          // 快速路徑，只讀 32 KB 檔尾，不整檔解析
   readSemantics(s: DiscoveredSession, since?: Cursor): Promise<SemanticEvent[]>  // 慢速路徑
   buildResumeCommand(s: DiscoveredSession, briefPath: string): ResumeCommand
 }
 ```
 
-`discoverSessions` 有效能契約：**不得讀取 transcript，不得發網路請求**。選單列每 5 秒呼叫它。
+`discoverSessions` 有效能契約：**不得整檔解析 transcript，不得發網路請求**。選單列每 5 秒呼叫它。這條規則要擋的是「熱路徑上解析整份 transcript」——5 秒一次的頻率解析不了一份幾千行的檔案，這個顧慮沒有變。§4.2 的 `entrypoint` 讀取是這條規則下一個有界的例外：只讀檔尾 32 KB、只取一個欄位，結果快取在 `~/.helm/cc-meta.json`，實測 898 個檔暖跑只加 52.9 ms。有界的例外跟「整檔讀」是兩件事，不是這條規則鬆動了。
 
 `DiscoveredSession`（`SessionState` 的基礎型別）新增兩個欄位：
 
@@ -323,6 +323,8 @@ exec session **沒有一個**停了又繼續。而純看時間的話，26% 的 s
 排除路徑前綴：`/private/tmp`、`/var/folders`、`~/Downloads`（使用者現有的 26 個專案目錄中正好含這三類雜訊）。
 
 支援手動 `pinned`（永遠置頂）與 `hidden`（永久隱藏），存於 `~/.helm/projects.json`（使用者設定的唯一真實來源，見 §4.4）。被 `pinned` 的專案不受 14 天規則約束，永遠顯示；也不受收合影響（見 §11.4），即使底下每個 session 都已結束。釘選的意思是使用者要一直看到它，這個開關不能在納入這一層豁免規則、卻在呈現那一層被摺起來。
+
+以上是專案層級的納入規則。session 層級另有一條獨立的規則：session 現在分「使用者自己開的」與「程式呼叫的」兩種，預設只列前者，`--all` 解除。這條規則怎麼判斷、兩個 adapter 各自的界線、有哪些例外，寫在 `docs/superpowers/specs/2026-08-24-helm-done-state-design.md` 的 §4，不在這裡重複。
 
 ## 8. 交接簡報
 
@@ -437,7 +439,7 @@ exec helm menu
 
 `helm menu` 輸出 SwiftBar 格式：選單列標題、專案分組、每個 session 一列（圓點 + 名稱 + 最後活動 + PR badge），子選單含「開終端機」「看簡報」「隱藏此專案」等可點擊項目（SwiftBar 的 `bash=` 參數直接回呼 `helm open <id>`）。
 
-**效能契約**：`helm menu` 每 5 秒執行一次，必須在 **200ms 內**完成。因此它只走快速路徑（讀註冊表、`live/*.json`、`cache.json`），**絕不讀 transcript、絕不發網路請求、絕不呼叫 LLM**。所有慢速工作透過 §4.4 的背景 fork 完成。
+**效能契約**：`helm menu` 每 5 秒執行一次，必須在 **200ms 內**完成。因此它只走快速路徑（讀註冊表、`live/*.json`、`cache.json`，加上 §4.2 那段有界、有快取的 32 KB transcript 檔尾讀取），**絕不整檔解析 transcript、絕不發網路請求、絕不呼叫 LLM**。所有慢速工作透過 §4.4 的背景 fork 完成。
 
 此契約以自動化測試強制：`helm menu` 在 fixture 環境下的執行時間納入 CI 斷言。
 
