@@ -111,6 +111,9 @@ function fromRegistry(
     // about when the user last did something here.
     updatedAt: Math.max(e.updatedAt, transcript?.mtimeMs ?? 0),
     nativeStatus: e.status,
+    // 只有 registry 明說閒著才有值。`statusUpdatedAt` 缺席時退回 registry 自己
+    // 的 `updatedAt`，那也是 Claude Code 寫的、沒有混進 transcript mtime。
+    idleSince: e.status === 'idle' ? (e.statusUpdatedAt ?? e.updatedAt) : null,
     kind: e.kind,
     name: e.name,
     origin: originOfEntrypoint(e.entrypoint),
@@ -148,6 +151,9 @@ function fromTranscript(
     startedAt: t.birthtimeMs,
     updatedAt: t.mtimeMs,
     nativeStatus: null,
+    // 沒有 registry 就沒有這個依據。這種 session 會被 lifecycle 判成
+    // ended_clean，在 statusOf 走到時間判斷之前就 return 了。
+    idleSince: null,
     kind: 'interactive',
     name: '',
     origin: originOfEntrypoint(resolveEntrypoint(t.path, t.sizeBytes, cache)),

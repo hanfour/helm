@@ -7,7 +7,7 @@ const s = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'x', cwd: '/p', pid: 1, procStart: null,
   startedAt: 0, updatedAt: 0, nativeStatus: null, kind: 'interactive', name: '',
   transcriptPath: null, transcriptMtimeMs: null, origin: 'interactive',
-  lifecycle: 'running', lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  lifecycle: 'running', lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 test('使用者開的列出', () => {

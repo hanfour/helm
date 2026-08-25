@@ -13,7 +13,7 @@ const sess = (over: Partial<SessionState>): SessionState => ({
   updatedAt: NOW - 5 * 60_000, nativeStatus: 'idle', kind: 'interactive',
   name: 'proj-01', origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running',
-  lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const proj = (over: Partial<ProjectView>): ProjectView => {

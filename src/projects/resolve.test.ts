@@ -9,7 +9,7 @@ const sess = (over: Partial<SessionState>): SessionState => ({
   cwd: '/Users/u/proj', pid: null, procStart: null, startedAt: 0, updatedAt: 0,
   nativeStatus: null, kind: 'interactive', name: '', origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null,
-  lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 /** Distinct per project, so a session-id test can only match what it names. */

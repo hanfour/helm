@@ -9,7 +9,7 @@ const session: SessionState = {
   procStart: null, startedAt: 0, updatedAt: 0, nativeStatus: null,
   kind: 'interactive', name: 'proj-01', origin: 'interactive',
   transcriptPath: '/t/s1.jsonl', transcriptMtimeMs: null,
-  lifecycle: 'crashed', lifecycleConfidence: 'high', live: null, taskStatus: null,
+  lifecycle: 'crashed', lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null,
 }
 
 const digest: TranscriptDigest = {

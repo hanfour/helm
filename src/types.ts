@@ -19,6 +19,8 @@ export interface RegistryEntry {
   updatedAt: number
   /** Claude Code 寫的，說明這個 session 怎麼開的。舊版沒有這個欄位。 */
   entrypoint: string | null
+  /** Claude Code 記錄 status 上一次改變的時刻。舊版沒有這個欄位。 */
+  statusUpdatedAt: number | null
 }
 
 /** A session found by an adapter, before lifecycle is decided. */
@@ -41,6 +43,15 @@ export interface DiscoveredSession {
    * falls back to asking the filesystem.
    */
   transcriptMtimeMs: number | null
+  /**
+   * registry 說這個 session 進入閒置的時刻，null 表示沒有這個依據。
+   *
+   * 刻意不用 `updatedAt`：那個值是 `Math.max(registry, transcript mtime)`，
+   * 回答的是「使用者最後在這裡做了什麼」。這台機器上 898 個 transcript 有 43 個
+   * 的 mtime 比最後一句真話晚超過 30 分鐘（打草稿的 `last-prompt`、事後補寫的
+   * `ai-title`），拿它當「什麼時候跑完」會無中生有地說跑完了。
+   */
+  idleSince: number | null
 }
 
 /** Contents of ~/.helm/live/<session_id>.json — always a single line. */

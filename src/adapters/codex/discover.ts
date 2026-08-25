@@ -126,6 +126,8 @@ export function discoverCodex(opts: CodexOptions, deps: CodexDeps): CodexResult 
       // No hook means no way to know whether it is mid-tool-call. Inventing a
       // "busy" would be claiming knowledge helm does not have.
       nativeStatus: null,
+      // Codex 沒有 registry，拿不到「什麼時候閒下來」這個事實。
+      idleSince: null,
       // `isExec` 讀不到時 `meta.ts` 已經 degrade 成 false，方向與 Claude Code
       // 那邊的 fail-open 一致：判斷不出來就當成使用者開的，列出來。
       origin: isExec ? 'programmatic' : 'interactive',

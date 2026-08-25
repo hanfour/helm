@@ -12,7 +12,7 @@ const session = (over: Partial<SessionState> = {}): SessionState => ({
   procStart: null, startedAt: 0, updatedAt: 0, nativeStatus: null,
   kind: 'interactive', name: '', origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null,
-  lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 test('briefPathFor 以 session id 命名檔案', () => {

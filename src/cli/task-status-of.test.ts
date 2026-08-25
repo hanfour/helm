@@ -10,7 +10,7 @@ const sess = (over: Partial<SessionState> & { sessionId: string }): SessionState
   origin: 'interactive',
   transcriptPath: `/t/${over.sessionId}.jsonl`, transcriptMtimeMs: null,
   lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null,
-  taskStatus: null, ...over,
+  taskStatus: null, idleSince: null, ...over,
 })
 
 const entry = (over: Partial<BriefEntry> = {}): BriefEntry => ({

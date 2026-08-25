@@ -23,7 +23,7 @@ const sess = (over: Partial<SessionState>): SessionState => ({
   startedAt: 0, updatedAt: NOW, nativeStatus: null, kind: 'interactive', name: '',
   origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'ended_clean',
-  lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const board = (

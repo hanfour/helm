@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readRegistry } from './registry.ts'
@@ -99,17 +99,16 @@ test('status 是非字串型別時同樣降級為 null 而非丟棄', () => {
 })
 
 test('讀得到 entrypoint', () => {
-  const dir = mkdtempSync(join('/private/var/tmp', 'helm-reg-'))
+  const dir = tempDir('helm-reg-')
   writeFileSync(join(dir, '123.json'), JSON.stringify({
     pid: 123, sessionId: 'a', cwd: '/p', startedAt: 1, procStart: 'x',
     status: 'idle', updatedAt: 2, entrypoint: 'cli',
   }))
   assert.equal(readRegistry(dir).entries[0]?.entrypoint, 'cli')
-  rmSync(dir, { recursive: true, force: true })
 })
 
 test('舊版沒有 entrypoint 欄位時是 null，不是丟掉整筆', () => {
-  const dir = mkdtempSync(join('/private/var/tmp', 'helm-reg-'))
+  const dir = tempDir('helm-reg-')
   writeFileSync(join(dir, '124.json'), JSON.stringify({
     pid: 124, sessionId: 'b', cwd: '/p', startedAt: 1, procStart: 'x',
     status: 'idle', updatedAt: 2,
@@ -117,5 +116,22 @@ test('舊版沒有 entrypoint 欄位時是 null，不是丟掉整筆', () => {
   const result = readRegistry(dir)
   assert.equal(result.entries.length, 1)
   assert.equal(result.entries[0]?.entrypoint, null)
-  rmSync(dir, { recursive: true, force: true })
+})
+
+test('讀得到 statusUpdatedAt', () => {
+  const dir = tempDir('helm-reg-')
+  writeFileSync(join(dir, '125.json'), JSON.stringify({
+    pid: 125, sessionId: 'c', cwd: '/p', startedAt: 1, procStart: 'x',
+    status: 'idle', updatedAt: 500, statusUpdatedAt: 400,
+  }))
+  assert.equal(readRegistry(dir).entries[0]?.statusUpdatedAt, 400)
+})
+
+test('舊版沒有 statusUpdatedAt 時是 null', () => {
+  const dir = tempDir('helm-reg-')
+  writeFileSync(join(dir, '126.json'), JSON.stringify({
+    pid: 126, sessionId: 'd', cwd: '/p', startedAt: 1, procStart: 'x',
+    status: 'idle', updatedAt: 500,
+  }))
+  assert.equal(readRegistry(dir).entries[0]?.statusUpdatedAt, null)
 })
