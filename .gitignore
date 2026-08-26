@@ -3,3 +3,5 @@ fixtures/claude/
 *.log
 .test-scratch/
 .worktrees/
+.claude/worktrees/
+.claude/settings.local.json
