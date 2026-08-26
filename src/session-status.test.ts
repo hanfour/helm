@@ -47,6 +47,33 @@ test('窗口外 → idle', () => {
   )
 })
 
+test('HELM_NO_DONE 設定時，本來會判 done 的 session 退回 idle', () => {
+  const before = process.env['HELM_NO_DONE']
+  process.env['HELM_NO_DONE'] = '1'
+  try {
+    assert.equal(
+      statusOf(s({ nativeStatus: 'idle', idleSince: NOW - 60_000 }), NOW),
+      'idle',
+    )
+  } finally {
+    if (before === undefined) delete process.env['HELM_NO_DONE']
+    else process.env['HELM_NO_DONE'] = before
+  }
+})
+
+test('沒設 HELM_NO_DONE 時 done 照常判定', () => {
+  const before = process.env['HELM_NO_DONE']
+  delete process.env['HELM_NO_DONE']
+  try {
+    assert.equal(
+      statusOf(s({ nativeStatus: 'idle', idleSince: NOW - 60_000 }), NOW),
+      'done',
+    )
+  } finally {
+    if (before !== undefined) process.env['HELM_NO_DONE'] = before
+  }
+})
+
 test('沒看到它閒著就不宣告跑完了', () => {
   // nativeStatus 為 null 的意思是「helm 沒看到它忙」，不是「helm 看到它閒」。
   assert.equal(
@@ -136,10 +163,6 @@ test('聚合優先序：crashed 蓋過 done', () => {
 })
 
 test('全部結束時聚合為 null —— 不畫圓點，減少視覺噪音', () => {
-  assert.equal(aggregateStatus([s({ lifecycle: 'ended_clean' })], NOW), null)
-})
-
-test('全部結束時聚合回 null', () => {
   assert.equal(aggregateStatus([s({ lifecycle: 'ended_clean' })], NOW), null)
 })
 

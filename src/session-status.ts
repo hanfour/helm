@@ -20,6 +20,10 @@ export function statusOf(s: SessionState, nowMs: number): StatusKey {
   if (s.lifecycle === 'crashed') return 'crashed'
   if (s.lifecycle === 'ended_clean') return 'ended'
   if (s.nativeStatus === 'busy') return 'busy'
+  // 回滾開關（spec §14）。上線後若發現「跑完了」誤判率高，設這個環境變數就
+  // 退回舊行為，不必改 code 重裝。只影響這個 CLI 行程看得到的環境變數，
+  // 桌面卡片走的是 widget.ts 的複本，見那份檔案裡對應的說明。
+  if (process.env['HELM_NO_DONE'] !== undefined) return 'idle'
   // 「沒看到它忙」不等於「看到它閒」。registry 讀不到、status 是模型不認得的
   // 值（Claude Code 已經有第三個值 shell）都落在這裡。
   if (s.nativeStatus !== 'idle' || s.idleSince === null) return 'idle'

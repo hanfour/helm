@@ -22,8 +22,9 @@ const EXT = '.jsonl'
  * polls against every five seconds:
  *
  *   - It reads a 32 KB tail window of each transcript to recover `entrypoint`
- *     (spec §4.2), and nothing else. Measured 2026-08-25: 52.9 ms warm across
- *     898 files, 237.9 ms cold. It never reads a whole file.
+ *     (spec §4.2), and nothing else. Measured against the shipped
+ *     implementation across 899 files: 59-68 ms warm, ~303 ms cold. It never
+ *     reads a whole file.
  *   - It never recurses. Session transcripts live at the top level of each
  *     project directory; the nested `<session-id>/` directories hold sidecar
  *     data. Measured 2026-08-11: 499 transcripts at the top level against

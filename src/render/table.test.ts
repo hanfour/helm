@@ -93,8 +93,10 @@ test('全部 session 都結束的專案不畫圓點', () => {
   })]), { ...opts, all: true })
   const row = out.split('\n').find((l) => l.includes('proj')) ?? ''
   assert.notEqual(row, '', '這一行本來就該找得到，all: true 不摺')
-  assert.ok(!row.includes('●'))
-  assert.ok(!row.includes('○'))
+  // 只擋 ● 與 ○ 擋不住其他形狀（例如 ✕、◆）。直接斷言記號欄本身是空的：
+  // 專案名稱前面除了留白之外什麼都不該有。
+  const prefix = row.slice(0, row.indexOf('proj'))
+  assert.match(prefix, /^\s*$/, `記號欄應該是空的，實際是：${JSON.stringify(prefix)}`)
 })
 
 test('低信心的專案狀態帶問號，不把猜測講成事實', () => {

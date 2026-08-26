@@ -20,6 +20,12 @@ export interface EntrypointCache {
  * 是一次 57 到 86 秒的 LLM 路徑。讓 `helm menu` 每 5 秒寫同一個檔，會蓋掉剛
  * 產生的簡報。
  *
+ * 這裡的快取沒有上限也不會過期，這是對的而不只是圖方便：一份 transcript 的
+ * `entrypoint` 跟 `codex/meta.ts` 的 `session_meta` 一樣，寫過就不變。它幾乎
+ * 都落在第 2 或第 3 行（見 `entrypoint.ts` 的說明），之後這個 session 不管再
+ * 長多少行，這個欄位的值都是同一個。`sizeBytes` 只用來偵測「檔案變小代表換了
+ * 一個檔」，不是拿來做過期判斷。
+ *
  * **只快取成功。** 讀不到的不記，理由與 `codex/meta.ts` 相同：Claude Code 會
  * 先建檔再寫第一行，一次落在那個窗口的 poll 會讀到半個檔，而把它記起來等於讓
  * 那個 session 永遠判斷不出來。重讀一個真的壞掉的檔每次只花一個 open。
@@ -86,7 +92,8 @@ function writeAtomic(file: string, value: unknown): void {
     writeFileSync(temp, `${JSON.stringify(value)}\n`, { encoding: 'utf8', mode: 0o600 })
     renameSync(temp, file)
   } catch {
-    // 快取寫不出去只讓下一次 poll 多花 52.9 ms，其他什麼都不影響。
+    // 快取寫不出去只讓下一次 poll 多花 59 到 68 ms（暖跑重讀 entrypoint 的成本，
+    // 見 scan.ts 開頭的量測），其他什麼都不影響。
   }
 }
 

@@ -216,3 +216,19 @@ test('探索結果可安全序列化 —— session 之間不共用物件', () =
   assert.equal(found.sessions.length, 2)
   assert.notEqual(found.sessions[0], found.sessions[1])
 })
+
+// ——— idleSince：走主路徑，不是 fallback ———
+
+test('idleSince 取自 statusUpdatedAt，不是 updatedAt —— registry 兩個欄位不同值時', () => {
+  // 唯一一條端到端驗到 done 的測試（cli/open.test.ts）走的是 statusUpdatedAt
+  // 缺席、退回 updatedAt 的 fallback 分支。這裡讓兩個欄位刻意不同值，
+  // 確認 fromRegistry 真的優先讀 statusUpdatedAt。
+  const home = scaffold([{
+    ...BASE,
+    status: 'idle',
+    updatedAt: NOW - 10_000,
+    statusUpdatedAt: NOW - 90_000,
+  }])
+  const found = discoverClaudeCode(resolvePaths({ home }), OPTS, deps())
+  assert.equal(found.sessions[0]?.idleSince, NOW - 90_000)
+})

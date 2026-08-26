@@ -95,6 +95,14 @@ function shapeOf(status) {
 // session-status.ts 的 statusOf 的複本 —— 這個檔案是 Übersicht 直接載入的
 // 獨立模組，import 不進來。兩份定義分岔會讓桌面與選單列說出不同的數字，
 // 所以 widget.test.ts 有一條測試拿兩邊的標題逐案比對。
+// HELM_NO_DONE 這個回滾開關（spec §14、session-status.ts 的 statusOf）刻意
+// 不搬進這份複本。Übersicht 用什麼樣的 renderer 載入這個檔沒有文件保證，
+// 誤用 process.env 而它不存在會讓整張卡片丟例外、什麼都不畫 —— 比「這個
+// 開關對桌面卡片不生效」更糟。就算 process.env 真的存在，Electron 的
+// renderer 通常繼承的是 app 啟動當下（登入時的 LaunchAgent 或雙擊 Finder）
+// 的環境變數，不是使用者事後在終端機下的 export，這個開關對這一面本來就
+// 不會如預期生效。要讓桌面卡片也能回滾，走 helm install 產生檔案時把這一行
+// 直接寫死或不寫，而不是在這裡讀 process.env。
 function statusOf(s, nowMs) {
   if (s.lifecycle === 'crashed') return 'crashed'
   if (s.lifecycle === 'ended_clean') return 'ended'

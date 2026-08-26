@@ -3,9 +3,12 @@
 const USAGE = `helm — 本機 agent CLI 艦隊看板
 
 用法：
-  helm status [--json] [--no-color]   列出所有專案（一個專案一行）
+  helm status [--json] [--no-color] [--all]
+                                     列出所有專案（一個專案一行）。--all 列出
+                                     程式跑的 session 與已結束的專案，兩者預設
+                                     都被摺起來或濾掉
   helm scan                           等同 helm status --json
-  helm sessions <專案>                展開該專案底下的 session
+  helm sessions <專案> [--all]        展開該專案底下的 session
   helm brief <專案或 id> [--refresh]  顯示交接簡報；給專案名則取最近的 session
   helm open  <專案或 id> [--no-brief]
                     [--refresh]       開終端機接續，並把簡報寫成檔案讓它讀

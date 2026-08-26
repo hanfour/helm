@@ -89,6 +89,8 @@ export function statusOf(s: SessionState, nowMs: number): StatusKey {
 
 registry（`~/.claude/sessions/<pid>.json`）有 `statusUpdatedAt`，是 Claude Code 自己寫的、不經過 transcript，也就不受雜務寫入污染。實測三個活著的 registry 檔都有這個欄位。`idleSince` 取自它，且只在 `status` 為 `idle` 時有值。
 
+`discover.ts` 的 `fromRegistry` 在 `statusUpdatedAt` 缺席時退回同一個 registry 檔的 `updatedAt`（`e.statusUpdatedAt ?? e.updatedAt`），而不是直接判 null。這個 fallback 為什麼安全：最終審查實測這台機器上五個活著的 registry 檔，`updatedAt` 與 `statusUpdatedAt` **逐一相等**，其中一個是閒置超過 6 小時的 session，值凍在 6 小時前那一刻沒有再動過——不是心跳，是同一次「轉成 idle」寫入的兩個欄位。`updatedAt` 跟 `statusUpdatedAt` 一樣是 Claude Code 自己寫的，不經過 transcript mtime，所以退到它不會把 §3.2 開頭那個「transcript mtime 混進雜務寫入」的問題帶回來。這條 fallback 只在舊版 Claude Code 沒寫 `statusUpdatedAt` 時才會走到；一旦兩個欄位開始分岔，這裡要重新量一次。
+
 registry 在乾淨結束時會被刪掉，看起來像是個問題，其實正好界定了 `done` 的適用範圍：沒有 registry 的 session 走 `lifecycle.ts:61` 的 `fromAbsence` 判成 `ended_clean`，在 §3.1 的第二行就 return 了，根本走不到時間判斷。所以 `done` 的定義域完全落在「registry 存在」的範圍內，`idleSince` 為 null 時退回 `idle` 不會漏掉任何本來該是 `done` 的 session。
 
 使用者回去送出新的 prompt 時 session 轉為 `busy`，`statusUpdatedAt` 跟著更新，這一輪結束後又是新的 `done`。窗口因此不必處理「已經認領過」。
@@ -438,7 +440,13 @@ session 名稱來自 registry 的 `nameSource`，是 AI 從使用者內容生出
 
 `statusOf` 多兩個比較與一個減法，`helm status` 目前的行程內部量測是約 130 ms，這個改動量不到量測誤差。
 
-讀 `entrypoint` 是這份規格唯一有量級的成本。對出貨那份實作實測：899 個檔、檔尾 32 KB、逐行 `JSON.parse`，暖跑 59 到 68 ms、冷跑（開機後第一次）303.3 ms。暖的加上 130 ms 是約 189 到 198 ms，離 `helm menu` 每 5 秒一次的 200 ms 預算只剩 2 到 11 ms，所以 §4.2 的獨立快取是前提不是優化。實際掃的檔案數比 899 少，活動窗口已經先濾過一輪。
+讀 `entrypoint` 是這份規格唯一有量級的成本，但描述它要分清楚兩個組態，不能只講一組數字。
+
+**沒有快取的組態（不出貨）**：對出貨那份 `readEntrypoint` 實作直接量測（899 個檔、檔尾 32 KB、逐行 `JSON.parse`，不經過 `cc-meta.json`），暖跑 59 到 68 ms、冷跑（開機後第一次）303.3 ms。暖的加上原本約 130 ms 的 `helm status` 是約 189 到 198 ms，離 `helm menu` 每 5 秒一次的 200 ms 預算只剩 2 到 11 ms。這組數字說明的是「快取是前提不是優化」這句話為什麼成立：沒有 §4.2 的獨立快取，這份規格幾乎把預算吃光。
+
+**出貨的組態**：Task 4 對 `collectStatus` 整條路徑（含 `cc-meta.json` 快取與 §4 的過濾）實測，暖跑三次穩定落在 110 ms、92 ms、91 ms，冷跑（`~/.helm/cc-meta.json` 不存在）265 ms。這組數字比改動前約 130 ms 的 baseline **更低**，不是更高：§4 的過濾把 733 個 `sdk-cli`／`sdk-ts` session 從 grouping 與 render 拿掉，省下來的比快取本身花的多。實際餘裕約 90 到 108 ms，不是前一段算出來的 2 到 11 ms —— 那段算式描述的是沒有快取的組態，我們不出貨那個組態。「快取是前提不是優化」這句結論仍然成立，只是它成立的前提是「跟沒有快取的組態比」，不是在描述出貨後的實際餘裕。
+
+熱路徑另有一筆新成本：每次跑都要讀並解析一次 `~/.helm/cc-meta.json`，這台機器上約 73 KB、約 1 ms，上面兩組實測數字都已經含著這筆成本。
 
 活著的 session 從 registry 拿 `entrypoint`，不必讀檔。
 
@@ -487,14 +495,14 @@ marker 的成本：`~/.helm/waiting/` 與 `~/.helm/done/` 各是 stat 一個小�
 
 ## 13. 對既有規格的修改
 
-`2026-08-11-helm-design.md` 需要同步調整：
+`2026-08-11-helm-design.md` 需要同步調整。這份清單混著這條分支已經做完的，跟依 §14 留到 PR6（`waiting`／`Notification` hook）才會做的，用標記分開：
 
-- §4.2：transcript 掃描不再只 stat，會讀檔尾 32 KB 取 `entrypoint`
-- §4.3：唯一的採集不再唯一，`Notification` hook 加入
-- §5.1：`SessionState` 增加 `origin`、`idleSince`、`awaitingSince` 三個欄位
-- §7：釘選的專案不受收合影響，與既有的不受活動窗口約束並列
-- §11.1：狀態語彙增加 `waiting` 與 `done`，優先序改寫，`crashed` 字符改 `✕`，`idle` 不再上色
-- §11.4：終端機視圖增加收合與 `--all`；`--all` 同時解除過濾與收合
+- ✅ 已完成 §4.2：transcript 掃描不再只 stat，會讀檔尾 32 KB 取 `entrypoint`
+- ⏳ 留給 PR6 §4.3：唯一的採集不再唯一，`Notification` hook 加入
+- 🟡 部分完成 §5.1：`SessionState` 增加 `origin`、`idleSince`、`awaitingSince` 三個欄位——`origin` 與 `idleSince` 已完成，`awaitingSince` 留給 PR6
+- ✅ 已完成 §7：釘選的專案不受收合影響，與既有的不受活動窗口約束並列
+- 🟡 部分完成 §11.1：狀態語彙增加 `waiting` 與 `done`，優先序改寫，`crashed` 字符改 `✕`，`idle` 不再上色——除了 `waiting` 本身（留給 PR6），其餘都已完成
+- ✅ 已完成 §11.4：終端機視圖增加收合與 `--all`；`--all` 同時解除過濾與收合
 
 ## 14. 實作順序
 
