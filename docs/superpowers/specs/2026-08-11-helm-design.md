@@ -145,7 +145,9 @@ queue-operation 246 / file-history-snapshot 120 / file-history-delta 26
 
 `user` 記錄含 `timestamp`、`cwd`、`gitBranch`、`sessionId`、`version`、`slug`。純文字 prompt 僅 224 筆。`assistant` 記錄中的 `tool_use` block 共 1451 筆，含完整 Bash 指令字串。
 
-**僅慢速路徑讀取**：只在產生交接簡報、展開工具呼叫時間軸時讀，並以 byte offset 支援增量續讀。選單列刷新**絕不**掃 transcript。
+**慢速路徑讀全部內容**：產生交接簡報、展開工具呼叫時間軸時讀，並以 byte offset 支援增量續讀。
+
+**快速路徑讀檔尾一小段**：這裡原本只做 stat、不讀內容，這條規則被打破了。為了取得頂層 `entrypoint` 欄位（判斷這個 session 是使用者自己開的還是程式呼叫的，見 §5.1 的 `origin` 欄位），每個 transcript 讀檔尾 32 KB，逐行 `JSON.parse` 取值。不用正則掃位元組：使用者對話內容裡的引號在 JSON 行裡是跳脫的 `\"`，正則抓的會是同一行裡另一個沒跳脫的 `entrypoint` 鍵，例如工具呼叫的參數。結果快取在 `~/.helm/cc-meta.json`，只在檔案變小（換了一個檔）時作廢；活著的 session 直接從註冊表拿 `entrypoint`，不必讀檔。對出貨的這份實作實測：899 個檔，暖跑三次穩定落在 59 到 68 ms，冷跑（開機後第一次）約 303 ms。選單列刷新仍然不整檔讀 transcript，讀的只有這固定 32 KB 的窗口。
 
 **實測確立**：transcript **不含任何 session 結束標記** —— 已結束 session 的檔案末尾就只是一筆普通的 `assistant` 記錄。因此 lifecycle 判定不得依賴 transcript 內容，只能依賴 §4.1 的註冊表行為與 §4.3 的 live 檔（見 §6）。
 
@@ -217,13 +219,18 @@ queue-operation 246 / file-history-snapshot 120 / file-history-delta 26
 ```ts
 interface AgentAdapter {
   readonly id: 'claude-code' | 'codex' | string
-  discoverSessions(): Promise<DiscoveredSession[]>          // 快速路徑，不讀 transcript
+  discoverSessions(): Promise<DiscoveredSession[]>          // 快速路徑，只讀 32 KB 檔尾，不整檔解析
   readSemantics(s: DiscoveredSession, since?: Cursor): Promise<SemanticEvent[]>  // 慢速路徑
   buildResumeCommand(s: DiscoveredSession, briefPath: string): ResumeCommand
 }
 ```
 
-`discoverSessions` 有效能契約：**不得讀取 transcript，不得發網路請求**。選單列每 5 秒呼叫它。
+`discoverSessions` 有效能契約：**不得整檔解析 transcript，不得發網路請求**。選單列每 5 秒呼叫它。這條規則要擋的是「熱路徑上解析整份 transcript」——5 秒一次的頻率解析不了一份幾千行的檔案，這個顧慮沒有變。§4.2 的 `entrypoint` 讀取是這條規則下一個有界的例外：只讀檔尾 32 KB、只取一個欄位，結果快取在 `~/.helm/cc-meta.json`，實測 899 個檔暖跑只加 59 到 68 ms。有界的例外跟「整檔讀」是兩件事，不是這條規則鬆動了。
+
+`DiscoveredSession`（`SessionState` 的基礎型別）新增兩個欄位：
+
+- `origin: 'interactive' | 'programmatic' | 'unknown'`。這個 session 是使用者自己開的還是程式呼叫的，來自 §4.2 讀到的 `entrypoint`（Claude Code）或 rollout 首行的 `originator`（Codex），兩者皆讀不到時是 `unknown`。用來把程式批次跑的 session 從看板濾掉，否則一次批次工作會把使用者自己開的 session 淹沒在數字裡
+- `idleSince: number | null`。註冊表記錄這個 session 進入閒置的時刻，只在原生 `status` 為 `idle` 時有值。用來判斷「剛跑完」與「放著沒動」：這兩者過去共用同一個相對時間欄位，因為兩者都讀 `updatedAt`（`Math.max(註冊表, transcript mtime)`），而 transcript mtime 會被使用者在輸入框打字但沒送出的動作帶動，無法反映「這一輪何時真正結束」
 
 ### 5.2 Claude Code adapter
 
@@ -315,7 +322,9 @@ exec session **沒有一個**停了又繼續。而純看時間的話，26% 的 s
 
 排除路徑前綴：`/private/tmp`、`/var/folders`、`~/Downloads`（使用者現有的 26 個專案目錄中正好含這三類雜訊）。
 
-支援手動 `pinned`（永遠置頂）與 `hidden`（永久隱藏），存於 `~/.helm/projects.json`（使用者設定的唯一真實來源，見 §4.4）。被 `pinned` 的專案不受 14 天規則約束，永遠顯示。
+支援手動 `pinned`（永遠置頂）與 `hidden`（永久隱藏），存於 `~/.helm/projects.json`（使用者設定的唯一真實來源，見 §4.4）。被 `pinned` 的專案不受 14 天規則約束，永遠顯示；也不受收合影響（見 §11.4），即使底下每個 session 都已結束。釘選的意思是使用者要一直看到它，這個開關不能在納入這一層豁免規則、卻在呈現那一層被摺起來。
+
+以上是專案層級的納入規則。session 層級另有一條獨立的規則：session 現在分「使用者自己開的」與「程式呼叫的」兩種，預設只列前者，`--all` 解除。這條規則怎麼判斷、兩個 adapter 各自的界線、有哪些例外，寫在 `docs/superpowers/specs/2026-08-24-helm-done-state-design.md` 的 §4，不在這裡重複。
 
 ## 8. 交接簡報
 
@@ -384,17 +393,22 @@ exec session **沒有一個**停了又繼續。而純看時間的話，26% 的 s
 
 ### 11.1 狀態語彙
 
-五種，無模糊地帶：
+行程狀態六種，無模糊地帶：
 
 | 標記 | 意義 | 來源 |
 |---|---|---|
+| ✕ 紅 | **異常中斷，有未回收的斷點** | `crashed` |
+| ◆ 亮藍 | 剛跑完，還在窗口內 | 見下方「`done`」 |
 | ● 綠實心 | agent 正在跑 | 註冊表 `status: busy` |
-| ○ 綠空心 | 活著但在等你輸入 | 註冊表 `status: idle` |
-| ● 灰 | 正常結束 | `ended_clean` |
-| ● 紅 | **異常中斷，有未回收的斷點** | `crashed` |
+| ○ 不上色 | 活著但在等你輸入，窗口已過 | 註冊表 `status: idle`，且不在 `done` 窗口內 |
+| `.`（不畫點） 灰 | 正常結束 | `ended_clean` |
 | ● 黃 | PR 在等你改 | `waitingOn: 等你改` |
 
-選單列標題顯示當下最需要注意的狀態；只要存在紅點，標題即為紅色。`lifecycleConfidence: low`（Codex）的項目在圓點後加註 `?`。
+**優先序 `crashed > done > busy > idle`**：選單列標題顯示這四個裡當下最需要注意的那一個。三個在跑、一個剛停下來時，標題說「跑完了」而不是「在跑」——使用者唯一要處理的那件事贏過還在自動進行的那些。只要存在 `crashed`，標題即為紅色。`lifecycleConfidence: low`（Codex）的項目在符號後加註 `?`。
+
+**新增 `done`（跑完了）**：session 的原生 `status` 轉為 `idle` 之後 30 分鐘內顯示，過了窗口退回 `idle`。判定依據是註冊表自己記的「何時轉入閒置」，不是 transcript 檔的 mtime——後者會被使用者在輸入框打字但沒送出的動作帶動，無中生有地宣告「跑完了」。
+
+**符號改了三處**：`crashed` 從實心圓點 `●` 改成 `✕`，`ended` 從實心圓點 `●` 改成句點 `.`，`idle` 從綠色移出、不再上色。原本 `busy`（綠實心）與 `crashed`（紅實心）只靠顏色分，紅綠色盲下兩者是同一個符號，而它們正好是嚴重度最高與最不需要理會的兩端；`idle` 讓出綠色，是因為新增的 `done` 用了藍色，緊接在旁的綠色 `idle` 與藍色 `done` 需要形狀而非顏色來分辨。
 
 狀態分兩組，同一列可以同時出現：
 
@@ -425,7 +439,7 @@ exec helm menu
 
 `helm menu` 輸出 SwiftBar 格式：選單列標題、專案分組、每個 session 一列（圓點 + 名稱 + 最後活動 + PR badge），子選單含「開終端機」「看簡報」「隱藏此專案」等可點擊項目（SwiftBar 的 `bash=` 參數直接回呼 `helm open <id>`）。
 
-**效能契約**：`helm menu` 每 5 秒執行一次，必須在 **200ms 內**完成。因此它只走快速路徑（讀註冊表、`live/*.json`、`cache.json`），**絕不讀 transcript、絕不發網路請求、絕不呼叫 LLM**。所有慢速工作透過 §4.4 的背景 fork 完成。
+**效能契約**：`helm menu` 每 5 秒執行一次，必須在 **200ms 內**完成。因此它只走快速路徑（讀註冊表、`live/*.json`、`cache.json`，加上 §4.2 那段有界、有快取的 32 KB transcript 檔尾讀取），**絕不整檔解析 transcript、絕不發網路請求、絕不呼叫 LLM**。所有慢速工作透過 §4.4 的背景 fork 完成。
 
 此契約以自動化測試強制：`helm menu` 在 fixture 環境下的執行時間納入 CI 斷言。
 
@@ -438,6 +452,10 @@ exec helm menu
 ### 11.4 終端機視圖
 
 `helm status` 輸出彩色表格，內容與選單列一致。這是 P1 的交付物，也是選單列故障時的完整備援。
+
+底下每個 session 都已結束的專案摺成一行「另外 N 個專案都結束了，helm status --all 列出」，跟選單列既有的「其他 N 個專案」用同一條線：`aggregateStatus === null`。中斷、跑完了的專案 `aggregateStatus` 永遠不是 null，摺不進去；釘選的專案即使底下每個 session 都結束了也不摺——釘選的意思是使用者要一直看到它，摺起來等於讓釘選失效（見 §7）。全部專案都被摺光時仍然列出摺疊行，不會誤用「沒有找到符合條件的專案」那句給活動窗口濾光用的提示。
+
+`--all` 旗標同時解除兩件不同的規則：一是讓程式呼叫（非使用者自己開）的 session 也列出來，二是不摺疊全結束的專案。兩者看的是不同的東西——前者看 session 怎麼開的，後者看專案還有沒有活著的 session——但都屬於「看板預設只給你要處理的東西」，所以共用同一個旗標解除。`helm status`、`helm sessions` 都支援；選單列與桌面卡片沒有旗標可帶，一律套用預設。
 
 ## 12. 錯誤處理
 

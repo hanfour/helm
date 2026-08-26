@@ -8,12 +8,13 @@ const NOW = Date.UTC(2026, 7, 11, 3, 0, 0)
 const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 's', cwd: '/Users/testuser/a', pid: 1,
   procStart: null, startedAt: 0, updatedAt: NOW - 1000, nativeStatus: 'idle',
-  kind: 'interactive', name: '', transcriptPath: null, transcriptMtimeMs: null,
-  lifecycle: 'running', lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  kind: 'interactive', name: '', origin: 'interactive',
+  transcriptPath: null, transcriptMtimeMs: null,
+  lifecycle: 'running', lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const deps = {
-  prefs: { version: 1 as const, projects: {} },
+  prefs: { version: 1 as const, projects: {}, showProgrammatic: false },
   nowMs: NOW,
   cwdExists: () => true,
   isGitRepo: () => true,
@@ -59,6 +60,7 @@ test('專案排序：pinned 優先，其次依 lastActivityMs 由新到舊', () 
       prefs: {
         version: 1,
         projects: { '/Users/testuser/pinned': { pinned: true, hidden: false } },
+        showProgrammatic: false,
       },
     },
   )
@@ -118,4 +120,17 @@ test('不修改輸入的 session 陣列', () => {
   const snapshot = structuredClone(input)
   groupIntoProjects(input, deps)
   assert.deepEqual(input, snapshot)
+})
+
+test('groupIntoProjects 維持時間排序，狀態分組只在 renderTable 做', () => {
+  // 選單列每 5 秒重畫、桌面卡片每 10 秒重畫；狀態分組若混進這裡，兩個面的
+  // 列會在使用者眼前跳位，所以那個決定只能放在 renderTable。
+  const out = groupIntoProjects(
+    [
+      sess({ cwd: '/Users/testuser/a', updatedAt: NOW - 600_000, nativeStatus: 'idle', idleSince: NOW - 600_000 }),
+      sess({ cwd: '/Users/testuser/b', updatedAt: NOW, nativeStatus: 'busy' }),
+    ],
+    deps,
+  )
+  assert.equal(out[0]?.path, '/Users/testuser/b')
 })

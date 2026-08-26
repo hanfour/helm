@@ -14,8 +14,9 @@ const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'abcdef12-3456-7890-abcd-ef1234567890',
   cwd: '/Users/testuser/proj', pid: 1, procStart: null, startedAt: 0,
   updatedAt: NOW - 5 * 60_000, nativeStatus: 'idle', kind: 'interactive',
-  name: 'proj-01', transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running',
-  lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  name: 'proj-01', origin: 'interactive',
+  transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running',
+  lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const proj = (over: Partial<ProjectView>): ProjectView => {
@@ -27,7 +28,7 @@ const proj = (over: Partial<ProjectView>): ProjectView => {
   }
 }
 
-const opts = { color: false, nowMs: NOW }
+const opts = { color: false, nowMs: NOW, all: false }
 
 const res = (projects: ProjectView[], invalid = 0): Board => ({ projects, invalid, prefsHealth: 'ok' as const, adapterFailures: [], prs: [], prDegraded: null })
 
@@ -83,29 +84,37 @@ test('在跑與等輸入的數量分別標示', () => {
 })
 
 test('全部 session 都結束的專案不畫圓點', () => {
+  // all: true，否則這個全結束的專案會被摺進「另外 N 個專案」，底下就再也
+  // 沒有一行含 'proj'，兩個 assert.ok(!row.includes(...)) 會對著空字串
+  // 恆真地通過 —— 沒測到「不畫圓點」，只測到「這一行找不到」。
   const out = renderTable(res([proj({
     aggregateStatus: null,
     sessions: [sess({ lifecycle: 'ended_clean' })],
-  })]), opts)
+  })]), { ...opts, all: true })
   const row = out.split('\n').find((l) => l.includes('proj')) ?? ''
-  assert.ok(!row.includes('●'))
-  assert.ok(!row.includes('○'))
+  assert.notEqual(row, '', '這一行本來就該找得到，all: true 不摺')
+  // 只擋 ● 與 ○ 擋不住其他形狀（例如 ✕、◆）。直接斷言記號欄本身是空的：
+  // 專案名稱前面除了留白之外什麼都不該有。
+  const prefix = row.slice(0, row.indexOf('proj'))
+  assert.match(prefix, /^\s*$/, `記號欄應該是空的，實際是：${JSON.stringify(prefix)}`)
 })
 
 test('低信心的專案狀態帶問號，不把猜測講成事實', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderTable(res([proj({
     aggregateStatus: 'crashed',
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'low' })],
   })]), opts)
-  assert.match(out, /●\?/)
+  assert.match(out, /✕\?/)
 })
 
 test('高信心的專案狀態不帶問號', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderTable(res([proj({
     aggregateStatus: 'crashed',
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'high' })],
   })]), opts)
-  assert.ok(!out.includes('●?'))
+  assert.ok(!out.includes('✕?'))
 })
 
 test('中文專案名的欄位仍然對齊', () => {
@@ -149,7 +158,7 @@ test('color: false 時輸出不含任何 ESC', () => {
 })
 
 test('color: true 時輸出含 ESC', () => {
-  const out = renderTable(res([proj({})]), { color: true, nowMs: NOW })
+  const out = renderTable(res([proj({})]), { color: true, nowMs: NOW, all: false })
   assert.ok(out.includes(ESC))
 })
 
@@ -229,7 +238,9 @@ test('摘要把「沒有動靜」跟「已結束」分開數', () => {
       sess({ adapterId: 'codex', sessionId: 'c', lifecycle: 'ended_clean', lifecycleConfidence: 'low' }),
     ],
   })]), opts)
-  const summary = out.split('\n').find((l) => l.includes('個專案')) ?? ''
+  // 這個專案全部 session 都結束，會被摺進「另外 N 個專案都結束了」那一行，
+  // 那一行也含有「個專案」四個字。用開頭是數字排除它，只認真正的摘要列。
+  const summary = out.split('\n').find((l) => /^\d+ 個專案・/.test(l)) ?? ''
   assert.match(summary, /已結束 1(?!\d)/, summary)
   assert.match(summary, /沒有動靜 2/, summary)
 })
@@ -262,7 +273,9 @@ test('「沒有動靜」不再加問號 —— 那個詞本身就是在說不知
     aggregateStatus: null,
     sessions: [sess({ adapterId: 'codex', lifecycle: 'ended_clean', lifecycleConfidence: 'low' })],
   })]), opts)
-  const summary = out.split('\n').find((l) => l.includes('個專案')) ?? ''
+  // 同上：這個專案全部結束會被摺起來，摺疊行也含「個專案」，要用開頭
+  // 是數字排除它。
+  const summary = out.split('\n').find((l) => /^\d+ 個專案・/.test(l)) ?? ''
   assert.match(summary, /沒有動靜 1(?!\?)/, summary)
 })
 
@@ -289,4 +302,71 @@ test('摘要不列出數量為零的狀態', () => {
   const summary = out.split('\n').find((l) => l.includes('個專案')) ?? ''
   assert.doesNotMatch(summary, / 0/, summary)
   assert.match(summary, /執行中 1/, summary)
+})
+
+test('跑完了的專案排在在跑的上面', () => {
+  const out = renderTable(res([
+    proj({ name: 'running', aggregateStatus: 'busy', lastActivityMs: NOW }),
+    proj({ name: 'finished', aggregateStatus: 'done', lastActivityMs: NOW - 120_000 }),
+  ]), opts)
+  assert.ok(out.indexOf('finished') < out.indexOf('running'))
+})
+
+test('釘選贏過狀態', () => {
+  const out = renderTable(res([
+    proj({ name: 'freshdone', aggregateStatus: 'done', lastActivityMs: NOW }),
+    proj({ name: 'pinnedidle', aggregateStatus: 'idle', pinned: true, lastActivityMs: NOW - 999_000 }),
+  ]), opts)
+  assert.ok(out.indexOf('pinnedidle') < out.indexOf('freshdone'))
+})
+
+test('同一組內按時間', () => {
+  const out = renderTable(res([
+    proj({ name: 'older', aggregateStatus: 'done', lastActivityMs: NOW - 600_000 }),
+    proj({ name: 'newer', aggregateStatus: 'done', lastActivityMs: NOW - 60_000 }),
+  ]), opts)
+  assert.ok(out.indexOf('newer') < out.indexOf('older'))
+})
+
+test('全結束的專案摺成一行', () => {
+  const out = renderTable(res([
+    proj({ name: 'alive', aggregateStatus: 'busy' }),
+    proj({ name: 'dead1', aggregateStatus: null }),
+    proj({ name: 'dead2', aggregateStatus: null }),
+  ]), opts)
+  assert.ok(out.includes('另外 2 個專案都結束了'))
+  assert.ok(!out.includes('dead1'))
+  assert.ok(out.includes('alive'))
+})
+
+test('--all 之下不摺', () => {
+  const out = renderTable(res([
+    proj({ name: 'dead1', aggregateStatus: null }),
+  ]), { color: false, nowMs: NOW, all: true })
+  assert.ok(out.includes('dead1'))
+  assert.ok(!out.includes('都結束了'))
+})
+
+test('釘選的專案即使全結束也不摺', () => {
+  const out = renderTable(res([
+    proj({ name: 'alive', aggregateStatus: 'busy' }),
+    proj({ name: 'pinneddead', aggregateStatus: null, pinned: true }),
+  ]), opts)
+  assert.ok(out.includes('pinneddead'))
+})
+
+test('中斷的專案摺不進去（aggregateStatus 不是 null）', () => {
+  const out = renderTable(res([
+    proj({ name: 'broken', aggregateStatus: 'crashed' }),
+  ]), opts)
+  assert.ok(out.includes('broken'))
+  assert.ok(!out.includes('都結束了'))
+})
+
+test('全部都結束時不留空表', () => {
+  const out = renderTable(res([
+    proj({ name: 'dead1', aggregateStatus: null }),
+    proj({ name: 'dead2', aggregateStatus: null }),
+  ]), opts)
+  assert.ok(out.includes('另外 2 個專案都結束了'))
 })

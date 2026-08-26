@@ -10,7 +10,10 @@ const ID = 'aaaa1111-0000-1111-2222-333344445555'
 const home = () => scaffoldHome([{ project: 'proj', sessions: [{ id: ID }] }])
 
 test('helm status 印出看板並回傳 0', () => {
-  const r = captureSync(home(), () => runStatus(['--no-color']))
+  // --all：這個 fixture 的 session 沒有 pid，所以沒有註冊表可讀，判定成
+  // 「已結束」。單一個全結束的專案不加 --all 會被摺進「另外 1 個專案都
+  // 結束了」那一行，看不到 proj 這個名字，也看不到「1 個 session」。
+  const r = captureSync(home(), () => runStatus(['--no-color', '--all']))
   assert.equal(r.code, 0)
   assert.match(r.out, /proj/)
   assert.match(r.out, /1 個 session/)

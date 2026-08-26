@@ -15,7 +15,7 @@ const tmpFile = (body?: string): string => {
 
 test('檔案不存在時回傳空的偏好結構', () => {
   const p = readPrefs(tmpFile()).prefs
-  assert.deepEqual(p, { version: 1, projects: {} })
+  assert.deepEqual(p, { version: 1, projects: {}, showProgrammatic: false })
 })
 
 test('讀出既有偏好', () => {
@@ -27,12 +27,16 @@ test('讀出既有偏好', () => {
 })
 
 test('畸形內容回傳空結構而不拋錯（偏好毀損不得讓 CLI 掛掉）', () => {
-  assert.deepEqual(readPrefs(tmpFile('{壞掉')).prefs, { version: 1, projects: {} })
+  assert.deepEqual(readPrefs(tmpFile('{壞掉')).prefs, { version: 1, projects: {}, showProgrammatic: false })
 })
 
 test('writePrefs 寫出的內容可被 readPrefs 讀回', () => {
   const f = tmpFile()
-  const p = { version: 1 as const, projects: { '/b': { pinned: false, hidden: true } } }
+  const p = {
+    version: 1 as const,
+    projects: { '/b': { pinned: false, hidden: true } },
+    showProgrammatic: false,
+  }
   writePrefs(f, p)
   assert.deepEqual(readPrefs(f).prefs, p)
 })
@@ -40,12 +44,16 @@ test('writePrefs 寫出的內容可被 readPrefs 讀回', () => {
 test('writePrefs 會建立缺少的父目錄', () => {
   const dir = tempDir('helm-prefs-')
   const f = join(dir, 'nested', 'deep', 'projects.json')
-  writePrefs(f, { version: 1, projects: {} })
+  writePrefs(f, { version: 1, projects: {}, showProgrammatic: false })
   assert.equal(existsSync(f), true)
 })
 
 test('setProjectPref 回傳新物件且不修改原物件', () => {
-  const before = { version: 1 as const, projects: { '/a': { pinned: false, hidden: false } } }
+  const before = {
+    version: 1 as const,
+    projects: { '/a': { pinned: false, hidden: false } },
+    showProgrammatic: false,
+  }
   const snapshot = structuredClone(before)
   const after = setProjectPref(before, '/a', { pinned: true })
   assert.deepEqual(before, snapshot)
@@ -55,7 +63,7 @@ test('setProjectPref 回傳新物件且不修改原物件', () => {
 })
 
 test('setProjectPref 可為尚未存在的專案建立條目', () => {
-  const after = setProjectPref({ version: 1, projects: {} }, '/new', { hidden: true })
+  const after = setProjectPref({ version: 1, projects: {}, showProgrammatic: false }, '/new', { hidden: true })
   assert.deepEqual(after.projects['/new'], { pinned: false, hidden: true })
 })
 
@@ -63,7 +71,7 @@ test('毀損的 prefs 會被隔離保存，而不是靜默歸零', () => {
   // prefs 是使用者意圖，不可重建。靜默回傳空值之後，下一次寫入就把它永久蓋掉。
   const f = tmpFile('{壞掉')
   const out = readPrefs(f)
-  assert.deepEqual(out.prefs, { version: 1, projects: {} })
+  assert.deepEqual(out.prefs, { version: 1, projects: {}, showProgrammatic: false })
   assert.equal(out.health, 'quarantined')
   assert.equal(existsSync(f.replace(/\.json$/, '.corrupt.json')), true)
 })
@@ -88,7 +96,7 @@ test('隔離失敗時回報 unreadable —— 絕不能與「已保存」混為�
 
 test('writePrefs 是原子的 —— 不留暫存檔', () => {
   const f = tmpFile()
-  writePrefs(f, setProjectPref({ version: 1, projects: {} }, '/a', { pinned: true }))
+  writePrefs(f, setProjectPref({ version: 1, projects: {}, showProgrammatic: false }, '/a', { pinned: true }))
   assert.deepEqual(readdirSync(dirname(f)).filter((n) => n.includes('.tmp')), [])
   assert.equal(readPrefs(f).prefs.projects['/a']?.pinned, true)
 })
@@ -98,7 +106,7 @@ test('並行寫入不會產生半份 JSON', () => {
   // 把它隔離，全部設定一次失去。
   const f = tmpFile()
   const bodies = Array.from({ length: 12 }, (_, i) =>
-    setProjectPref({ version: 1, projects: {} }, `/p${i}`, { hidden: true }))
+    setProjectPref({ version: 1, projects: {}, showProgrammatic: false }, `/p${i}`, { hidden: true }))
   for (const b of bodies) writePrefs(f, b)
   assert.equal(readPrefs(f).health, 'ok')
 })
@@ -131,6 +139,25 @@ test('第二次毀損不會蓋掉第一次隔離的證據', () => {
 test('偏好檔以 0600 寫出 —— 它列的是這台機器上的專案路徑', () => {
   const dir = tempDir('helm-prefs-mode')
   const file = join(dir, 'projects.json')
-  writePrefs(file, { version: 1, projects: {} })
+  writePrefs(file, { version: 1, projects: {}, showProgrammatic: false })
   assert.equal(statSync(file).mode & 0o777, 0o600)
+})
+
+test('showProgrammatic 預設為 false', () => {
+  const { prefs } = readPrefs(tmpFile())
+  assert.equal(prefs.showProgrammatic, false)
+})
+
+test('舊版偏好檔沒有這個欄位時不會整份作廢', () => {
+  const f = tmpFile(JSON.stringify({ version: 1, projects: { '/p': { pinned: true } } }))
+  const { prefs, health } = readPrefs(f)
+  assert.equal(health, 'ok')
+  assert.equal(prefs.showProgrammatic, false)
+  assert.equal(prefs.projects['/p']?.pinned, true)
+})
+
+test('showProgrammatic 設為 true 時讀得回 true —— 這是選單列與桌面卡片唯一的解除入口', () => {
+  const f = tmpFile(JSON.stringify({ version: 1, projects: {}, showProgrammatic: true }))
+  const { prefs } = readPrefs(f)
+  assert.equal(prefs.showProgrammatic, true)
 })

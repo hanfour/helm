@@ -1,3 +1,5 @@
+import { queryProcesses } from '../adapters/claude-code/processes.ts'
+import { spawnPrRefresh } from '../remote/spawn.ts'
 import { renderSessions } from '../render/sessions.ts'
 import { firstPositional } from './argv.ts'
 import { collectStatus, currentPaths, useColor } from './status.ts'
@@ -18,10 +20,11 @@ export function runSessions(argv: readonly string[]): number {
   }
 
   const now = Date.now()
-  const { projects } = collectStatus(currentPaths(), now)
+  const all = argv.includes('--all')
+  const { projects } = collectStatus(currentPaths(), now, queryProcesses, spawnPrRefresh, all)
   const hit = resolveOrReport(projects, query, (m) => process.stderr.write(m))
   if (hit === null) return 1
 
-  process.stdout.write(renderSessions(hit.project, { color: useColor(argv), nowMs: now }))
+  process.stdout.write(renderSessions(hit.project, { color: useColor(argv), nowMs: now, all }))
   return 0
 }

@@ -11,8 +11,9 @@ const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'abcdef12-3456-7890-abcd-ef1234567890',
   cwd: '/Users/testuser/proj', pid: 1, procStart: null, startedAt: 0,
   updatedAt: NOW - 5 * 60_000, nativeStatus: 'idle', kind: 'interactive',
-  name: 'proj-01', transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running',
-  lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  name: 'proj-01', origin: 'interactive',
+  transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running',
+  lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const proj = (over: Partial<ProjectView>): ProjectView => {
@@ -24,7 +25,7 @@ const proj = (over: Partial<ProjectView>): ProjectView => {
   }
 }
 
-const opts = { color: false, nowMs: NOW }
+const opts = { color: false, nowMs: NOW, all: false }
 
 test('標頭顯示專案名與路徑', () => {
   const out = renderSessions(proj({}), opts)
@@ -77,10 +78,11 @@ test('idle 時忽略過時的 live marker', () => {
 })
 
 test('低信心的判定帶問號', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderSessions(proj({
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'low' })],
   }), opts)
-  assert.match(out, /●\?/)
+  assert.match(out, /✕\?/)
 })
 
 test('pinned 的專案顯示釘選記號', () => {
@@ -102,7 +104,7 @@ test('color: false 時輸出不含任何 ESC', () => {
 })
 
 test('color: true 時輸出含 ESC', () => {
-  assert.ok(renderSessions(proj({}), { color: true, nowMs: NOW }).includes(ESC))
+  assert.ok(renderSessions(proj({}), { color: true, nowMs: NOW, all: false }).includes(ESC))
 })
 
 test('renderSessions 不修改輸入', () => {

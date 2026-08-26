@@ -9,14 +9,22 @@ const PrefsSchema = z.object({
     z.string(),
     z.object({ pinned: z.boolean().default(false), hidden: z.boolean().default(false) }),
   ).default({}),
+  /**
+   * 預設就把程式跑的 session 也列出來。
+   *
+   * 四個面共用同一份 prefs（`group.ts:20` 的 `GroupDeps` 已經在傳），所以改這裡
+   * 就四個面一起改。選單列與桌面卡片沒有旗標可帶，這是它們唯一的入口。
+   */
+  showProgrammatic: z.boolean().default(false),
 })
 
 export interface PrefsFile {
   version: 1
   projects: Record<string, ProjectPrefs>
+  showProgrammatic: boolean
 }
 
-const EMPTY: PrefsFile = { version: 1, projects: {} }
+const EMPTY: PrefsFile = { version: 1, projects: {}, showProgrammatic: false }
 
 /**
  * `quarantined` and `unreadable` are deliberately different answers. The first
@@ -45,7 +53,16 @@ export function readPrefs(prefsFile: string): PrefsRead {
   if (!existsSync(prefsFile)) return { prefs: EMPTY, health: 'ok' }
   try {
     const parsed = PrefsSchema.safeParse(JSON.parse(readFileSync(prefsFile, 'utf8')))
-    if (parsed.success) return { prefs: { version: 1, projects: parsed.data.projects }, health: 'ok' }
+    if (parsed.success) {
+      return {
+        prefs: {
+          version: 1,
+          projects: parsed.data.projects,
+          showProgrammatic: parsed.data.showProgrammatic,
+        },
+        health: 'ok',
+      }
+    }
   } catch {
     // Falls through to quarantine — an unparseable file and a schema mismatch
     // both mean "we must not write over this".

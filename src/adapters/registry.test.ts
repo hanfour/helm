@@ -6,8 +6,9 @@ import type { SessionState } from '../types.ts'
 const state = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'x', sessionId: 's', cwd: '/p', pid: null, procStart: null,
   startedAt: 0, updatedAt: 0, nativeStatus: null, kind: 'interactive', name: '',
+  origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running',
-  lifecycleConfidence: 'high', live: null, taskStatus: null, ...over,
+  lifecycleConfidence: 'high', live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const adapter = (id: string, result: () => AdapterResult): Adapter => ({ id, collect: result })

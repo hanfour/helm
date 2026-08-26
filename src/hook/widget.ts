@@ -58,12 +58,13 @@ export const className = \`
 // --- helm:logic --- 這一段不含 JSX，測試會原封不動地執行它。
 const WINDOW_DAYS = ${ACTIVITY_WINDOW_DAYS}
 
-// aggregateStatus 的值域是 busy / idle / crashed / null（見 session-status.ts）。
+// aggregateStatus 的值域是 busy / done / idle / crashed / null（見 session-status.ts）。
 // 它永遠不會回傳 'ended' —— 全部結束時回 null，而 null 的意思是「不畫點」，
 // 不是「畫一個灰點」。第一版寫了一個不存在的 'waiting'，而 crashed
 // 掉進預設值，於是中斷的專案看起來跟閒置的一模一樣。
 const DOT = {
   busy: '#4ade80',
+  done: '#60a5fa',
   crashed: '#f87171',
   idle: 'rgba(255, 255, 255, 0.55)',
   // 只有 helm 真的驗證過的中斷配得上紅色。Codex 的判定永遠是低信心
@@ -75,13 +76,42 @@ function dotOf(status) {
   return DOT[status] || null
 }
 
+// 跟終端機的 glyphs.ts 同一套形狀 —— 兩份表要同步，改一邊記得改另一邊。
+// 形狀是主要編碼，顏色是備援：這個面原本四種狀態全是 ●，只靠顏色分，
+// 而紅綠色盲下 busy 的綠與 crashed 的紅是同一個東西，偏偏那正是嚴重度
+// 最高與最不需要理會的兩端。aggregateStatus 沒有 'ended' 這個值（見上面
+// statusOf 的註解），所以這裡不必列 —— 全部結束時 rows 早就把它濾掉了。
+const SHAPE = {
+  crashed: '✕',
+  done: '◆',
+  busy: '●',
+  idle: '○',
+}
+
+function shapeOf(status) {
+  return SHAPE[status] || '○'
+}
+
 // session-status.ts 的 statusOf 的複本 —— 這個檔案是 Übersicht 直接載入的
 // 獨立模組，import 不進來。兩份定義分岔會讓桌面與選單列說出不同的數字，
 // 所以 widget.test.ts 有一條測試拿兩邊的標題逐案比對。
-function statusOf(s) {
+// HELM_NO_DONE 這個回滾開關（spec §14、session-status.ts 的 statusOf）刻意
+// 不搬進這份複本。Übersicht 用什麼樣的 renderer 載入這個檔沒有文件保證，
+// 誤用 process.env 而它不存在會讓整張卡片丟例外、什麼都不畫 —— 比「這個
+// 開關對桌面卡片不生效」更糟。就算 process.env 真的存在，Electron 的
+// renderer 通常繼承的是 app 啟動當下（登入時的 LaunchAgent 或雙擊 Finder）
+// 的環境變數，不是使用者事後在終端機下的 export，這個開關對這一面本來就
+// 不會如預期生效。要讓桌面卡片也能回滾，走 helm install 產生檔案時把這一行
+// 直接寫死或不寫，而不是在這裡讀 process.env。
+function statusOf(s, nowMs) {
   if (s.lifecycle === 'crashed') return 'crashed'
   if (s.lifecycle === 'ended_clean') return 'ended'
-  return s.nativeStatus === 'busy' ? 'busy' : 'idle'
+  if (s.nativeStatus === 'busy') return 'busy'
+  if (s.nativeStatus !== 'idle' || s.idleSince == null) return 'idle'
+  var age = nowMs - s.idleSince
+  // session-status.ts 的 DONE_WINDOW_MS。這個檔是 Übersicht 直接載入的獨立
+  // 模組，常數 import 不進來，改一邊要記得改另一邊。
+  return age >= 0 && age < 1800000 ? 'done' : 'idle'
 }
 
 // 跟選單列同一套優先序與同一個計數單位（session）。兩邊對同一份資料
@@ -91,12 +121,12 @@ function statusOf(s) {
 // 兩邊都寫「1 在跑」。專案是從 session 的 cwd 長出來的，不是使用者開的東西。
 // 選單列的問號在這裡也要有：把猜測捲進總數時，捲出來的不能變成事實。
 // （這段在 template literal 裡，註解不能用反引號 —— 會把字串提前結束。）
-function titleOf(projects) {
+function titleOf(projects, nowMs) {
   const sessions = []
   for (const p of projects) {
     for (const s of p.sessions || []) sessions.push(s)
   }
-  const pick = (k) => sessions.filter((s) => statusOf(s) === k)
+  const pick = (k) => sessions.filter((s) => statusOf(s, nowMs) === k)
   const say = (list, word, color) =>
     ({ word: list.length + ' ' + word + (list.some((s) => s.lifecycleConfidence === 'low') ? '?' : ''), color })
   const crashed = pick('crashed')
@@ -105,6 +135,8 @@ function titleOf(projects) {
     const verified = crashed.some((s) => s.lifecycleConfidence !== 'low')
     return say(crashed, '中斷', verified ? DOT.crashed : DOT.guessedCrash)
   }
+  const done = pick('done')
+  if (done.length > 0) return say(done, '跑完', DOT.done)
   const busy = pick('busy')
   if (busy.length > 0) return say(busy, '在跑', DOT.busy)
   const idle = pick('idle')
@@ -167,6 +199,7 @@ function rowOf(p, nowMs) {
     key: p.path || p.name,
     name: p.name,
     dot: dotOf(p.aggregateStatus),
+    shape: shapeOf(p.aggregateStatus),
     uncertain: isUncertain(p),
     pin: p.pinned ? '📌' : '',
     when: ago(p.lastActivityMs, nowMs),
@@ -197,8 +230,13 @@ function viewOf(output, error, nowMs) {
   const projects = board.projects
   return {
     errorText: null,
-    title: titleOf(projects),
-    rows: projects.map((p) => rowOf(p, nowMs)),
+    title: titleOf(projects, nowMs),
+    // 跟終端機同一條線（table.ts 的 splitFinished）：aggregateStatus 為
+    // null 且沒有釘選的專案摺起來。釘選的意思是使用者要一直看到它，摺起來
+    // 等於讓釘選失效，三個面都要說同一句話。
+    rows: projects.filter((p) => p.aggregateStatus !== null || p.pinned).map((p) => rowOf(p, nowMs)),
+    // 跟終端機同一條線。少講一行，好過畫一排 color: transparent 的佔位點。
+    foldedCount: projects.filter((p) => p.aggregateStatus === null && !p.pinned).length,
     // 「沒有找到 session」是錯的：session 通常還在，只是被時間窗口、
     // 非 git repo、或 helm hide 濾掉了。照這句話去找會找錯方向。
     // PR 自成一區，不掛在專案底下：GitHub 的 owner/repo 對不回本機路徑，
@@ -330,13 +368,17 @@ export const render = ({ output, error }) => {
       {view.rows.map((r) => (
         <div key={r.key} style={{ marginTop: '6px' }}>
           <div style={row}>
-            <span style={{ color: r.dot || 'transparent' }}>{r.uncertain ? '◍' : '●'}</span>
+            <span style={{ color: r.dot || 'transparent' }}>{r.shape}{r.uncertain ? '?' : ''}</span>
             <span style={{ flex: 1, ...clip }}>{r.pin}{r.pin ? ' ' : ''}{r.name}</span>
             <span style={dim}>{r.when}</span>
           </div>
           {r.live ? <div style={{ ...dim, ...clip, paddingLeft: '14px' }}>{r.live}</div> : null}
         </div>
       ))}
+
+      {view.foldedCount > 0 ? (
+        <div style={{ ...dim, marginTop: '6px' }}>另外 {view.foldedCount} 個都結束了</div>
+      ) : null}
 
       {view.prs.length > 0 ? (
         <div style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.12)' }}>

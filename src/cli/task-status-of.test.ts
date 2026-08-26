@@ -7,9 +7,10 @@ import type { SessionState } from '../types.ts'
 const sess = (over: Partial<SessionState> & { sessionId: string }): SessionState => ({
   adapterId: 'claude-code', cwd: '/p/a', pid: null, procStart: null, startedAt: 0,
   updatedAt: 0, nativeStatus: null, kind: 'interactive', name: '',
+  origin: 'interactive',
   transcriptPath: `/t/${over.sessionId}.jsonl`, transcriptMtimeMs: null,
   lifecycle: 'ended_clean', lifecycleConfidence: 'high', live: null,
-  taskStatus: null, ...over,
+  taskStatus: null, idleSince: null, ...over,
 })
 
 const entry = (over: Partial<BriefEntry> = {}): BriefEntry => ({
@@ -89,4 +90,15 @@ test('不修改輸入', () => {
   const snapshot = structuredClone(input)
   attachTaskStatus(input, '/c', deps(cacheWith({ a: entry() })))
   assert.deepEqual(input, snapshot)
+})
+
+test('崩潰的 session 即使 registry 說 busy，簡報照掛', () => {
+  // crashed 不是 busy：statusOf 對它一律回 'crashed'，擋 busy 的那段判斷不該
+  // 攔到它，快取裡新鮮的簡報要能掛上去。
+  const out = attachTaskStatus(
+    [sess({ sessionId: 'a', lifecycle: 'crashed', nativeStatus: 'busy' })],
+    '/c',
+    deps(cacheWith({ a: entry() })),
+  )
+  assert.equal(out[0]?.taskStatus, 'done')
 })

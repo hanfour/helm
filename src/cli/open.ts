@@ -1,4 +1,5 @@
 import { briefPathFor, defaultDeps, openSession, writeBriefFile, type LaunchDeps } from '../launch/run.ts'
+import { statusOf, type StatusKey } from '../session-status.ts'
 import { runClaudeHeadless, type ClaudeRunner } from '../summarize/brief.ts'
 import type { SessionState } from '../types.ts'
 import { firstPositional } from './argv.ts'
@@ -23,12 +24,13 @@ export async function runOpen(
     return 2
   }
 
+  const nowMs = Date.now()
   const paths = currentPaths()
-  const { projects } = collectStatus(paths, Date.now())
+  const { projects } = collectStatus(paths, nowMs)
   const hit = resolveOrReport(projects, query, (m) => process.stderr.write(m))
   if (hit === null) return 1
 
-  const session = pickSession(hit, (m) => process.stderr.write(m))
+  const session = pickSession(hit, (m) => process.stderr.write(m), nowMs)
   if (session === null) return 1
 
   const briefPath = argv.includes('--no-brief')
@@ -59,12 +61,12 @@ export async function runOpen(
  * With no live session — the state after a reboot, which is the whole reason
  * this tool exists — the newest session is what "接續" means.
  */
-function pickSession(hit: TargetHit, write: (m: string) => void): SessionState | null {
+function pickSession(hit: TargetHit, write: (m: string) => void, nowMs: number): SessionState | null {
   if (hit.session !== null) return hit.session
 
   const live = hit.project.sessions.filter((s) => s.lifecycle === 'running')
   if (live.length > 1) {
-    write(listLive(hit.project.name, live))
+    write(listLive(hit.project.name, live, nowMs))
     return null
   }
   const chosen = live[0] ?? hit.project.sessions[0] ?? null
@@ -88,9 +90,20 @@ async function writeBrief(
   return path
 }
 
-function listLive(projectName: string, live: readonly SessionState[]): string {
+/**
+ * 跟其他面（`render/table.ts`、`render/sessions.ts`、`render/swiftbar.ts`）
+ * 同一組三個 CJK 字的標籤，理由見 `faces.test.ts` 開頭的說明：同一份資料，
+ * 不同呈現面不能各說各話。這裡只有 `busy`／`done`／`idle` 用得到（傳進來的
+ * `live` 已經先篩過 `lifecycle === 'running'`），但用 Record<StatusKey, …>
+ * 涵蓋全部五個值，型別才會在未來多一個狀態時逼這裡跟著補。
+ */
+const LIVE_LABEL: Record<StatusKey, string> = {
+  busy: '執行中', done: '跑完了', idle: '等輸入', ended: '已結束', crashed: '已中斷',
+}
+
+function listLive(projectName: string, live: readonly SessionState[], nowMs: number): string {
   const rows = live
-    .map((s) => `  ${s.sessionId.slice(0, SHORT_ID)}  ${s.nativeStatus === 'busy' ? '執行中' : '等輸入'}`)
+    .map((s) => `  ${s.sessionId.slice(0, SHORT_ID)}  ${LIVE_LABEL[statusOf(s, nowMs)]}`)
     .join('\n')
   return `${projectName} 底下有 ${live.length} 個 session 還在跑，請指定要接續哪一個：\n${rows}\n`
 }

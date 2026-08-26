@@ -5,16 +5,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolvePaths } from '../../paths.ts'
 import { discoverClaudeCode, type DiscoverDeps } from './discover.ts'
+import type { EntrypointCache } from './cc-meta.ts'
 import { tempDir } from '../../temp-dir.ts'
 
 const NOW = Date.UTC(2026, 7, 11, 12, 0, 0)
 const DAY = 86_400_000
 const OPTS = { windowDays: 14, nowMs: NOW, alwaysInclude: [] as string[] }
 
+/** In-memory 假快取，測試不該碰真的快取檔。 */
+const noCache = (): EntrypointCache => {
+  const m = new Map<string, { entrypoint: string; sizeBytes: number }>()
+  return { get: (k) => m.get(k), set: (k, v) => { m.set(k, v) }, flush: () => {} }
+}
+
 /** Keeps the merge logic under test instead of the real filesystem layout. */
 const deps = (tree: Record<string, string[]> = {}): DiscoverDeps => ({
   subdirs: (dir) => tree[dir] ?? [],
   canonicalPath: (p) => p,
+  entrypointCache: noCache(),
 })
 
 interface TranscriptSpec {
@@ -197,6 +205,7 @@ test('cwd 經過正規化，讓註冊表與 transcript 落在同一個專案', (
   const found = discoverClaudeCode(resolvePaths({ home }), OPTS, {
     subdirs: (dir) => TREE[dir as keyof typeof TREE] ?? [],
     canonicalPath: (p) => p.toLowerCase(),
+    entrypointCache: noCache(),
   })
   assert.equal(new Set(found.sessions.map((s) => s.cwd)).size, 1)
 })
@@ -206,4 +215,20 @@ test('探索結果可安全序列化 —— session 之間不共用物件', () =
   const found = discoverClaudeCode(resolvePaths({ home }), OPTS, deps(TREE))
   assert.equal(found.sessions.length, 2)
   assert.notEqual(found.sessions[0], found.sessions[1])
+})
+
+// ——— idleSince：走主路徑，不是 fallback ———
+
+test('idleSince 取自 statusUpdatedAt，不是 updatedAt —— registry 兩個欄位不同值時', () => {
+  // 唯一一條端到端驗到 done 的測試（cli/open.test.ts）走的是 statusUpdatedAt
+  // 缺席、退回 updatedAt 的 fallback 分支。這裡讓兩個欄位刻意不同值，
+  // 確認 fromRegistry 真的優先讀 statusUpdatedAt。
+  const home = scaffold([{
+    ...BASE,
+    status: 'idle',
+    updatedAt: NOW - 10_000,
+    statusUpdatedAt: NOW - 90_000,
+  }])
+  const found = discoverClaudeCode(resolvePaths({ home }), OPTS, deps())
+  assert.equal(found.sessions[0]?.idleSince, NOW - 90_000)
 })

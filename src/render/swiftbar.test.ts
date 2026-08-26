@@ -11,9 +11,9 @@ const OPTS = { nowMs: NOW, helmBin: '/u/.local/bin/helm' }
 const sess = (over: Partial<SessionState>): SessionState => ({
   adapterId: 'claude-code', sessionId: 'abcdef12-3456-7890-abcd-ef1234567890',
   cwd: '/u/proj', pid: 1, procStart: null, startedAt: 0, updatedAt: NOW - 5 * 60_000,
-  nativeStatus: 'idle', kind: 'interactive', name: '', transcriptPath: null,
-  transcriptMtimeMs: null, lifecycle: 'running', lifecycleConfidence: 'high',
-  live: null, taskStatus: null, ...over,
+  nativeStatus: 'idle', kind: 'interactive', name: '', origin: 'interactive',
+  transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'running', lifecycleConfidence: 'high',
+  live: null, taskStatus: null, idleSince: null, ...over,
 })
 
 const proj = (over: Partial<ProjectView> = {}): ProjectView => {
@@ -116,10 +116,11 @@ test('pinned 專案顯示釘選記號', () => {
 })
 
 test('低信心的判定帶問號，不把猜測講成事實', () => {
+  // crashed 的形狀是 ✕ 不是 ●。
   const out = renderSwiftBar(board([proj({
     sessions: [sess({ lifecycle: 'crashed', lifecycleConfidence: 'low' })],
   })]), OPTS)
-  assert.match(out, /●\?/)
+  assert.match(out, /✕\?/)
 })
 
 test('busy 的 session 顯示此刻在跑什麼 —— 這正是 hook 存在的理由', () => {
@@ -613,7 +614,8 @@ test('低信心的「已結束」不能講得像確定的 —— helm 其實不�
       sess({ sessionId: 'codexlow-0000-0000-0000-000000000000', adapterId: 'codex', lifecycle: 'ended_clean', lifecycleConfidence: 'low' }),
     ],
   })]), OPTS)
-  const line = body(out).split('\n').find((l) => l.includes('●?')) ?? ''
+  // ended 的形狀是 . 不是 ●。
+  const line = body(out).split('\n').find((l) => l.includes('.?')) ?? ''
   assert.doesNotMatch(line, /已結束/, `低信心不該講「已結束」：${line}`)
   assert.match(line, /不確定|無法確認|沒有動靜/, line)
 })
@@ -710,6 +712,20 @@ test('全部專案都結束時，第一層只剩那一列，不是「沒有符�
   ]), OPTS))
   assert.match(out, /^其他 1 個專案$/m)
   assert.doesNotMatch(out, /沒有符合條件/)
+})
+
+test('釘選且全結束的專案不摺進「其他 N 個」', () => {
+  // 三個面對釘選要說同一句話，否則又分岔：table.ts 的 splitFinished 已經
+  // 守著同一條規則，這裡是選單列版本。
+  const out = body(renderSwiftBar(board([
+    proj({ name: 'alive', path: '/a', aggregateStatus: 'busy', sessions: [sess({ nativeStatus: 'busy' })] }),
+    proj({
+      name: 'pinneddead', path: '/b', pinned: true, aggregateStatus: null,
+      sessions: [sess({ lifecycle: 'ended_clean' })],
+    }),
+  ]), OPTS))
+  assert.match(out, /^📌 pinneddead/m, '釘選的即使全結束也留在第一層')
+  assert.doesNotMatch(out, /其他/, '沒有其他專案可摺了')
 })
 
 test('收合的列上，重複的任務狀態只講一次', () => {

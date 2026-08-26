@@ -7,8 +7,9 @@ import type { SessionState } from '../types.ts'
 const sess = (id: string, updatedAt = 0): SessionState => ({
   adapterId: 'claude-code', sessionId: id, cwd: '/p', pid: null, procStart: null,
   startedAt: 0, updatedAt, nativeStatus: null, kind: 'interactive', name: '',
+  origin: 'interactive',
   transcriptPath: null, transcriptMtimeMs: null, lifecycle: 'ended_clean', lifecycleConfidence: 'high',
-  live: null, taskStatus: null,
+  live: null, taskStatus: null, idleSince: null,
 })
 
 const proj = (name: string, sessions: SessionState[]): ProjectView => ({

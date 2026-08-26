@@ -48,7 +48,7 @@ export function groupIntoProjects(
       name: basename(path) || path,
       pinned: deps.prefs.projects[path]?.pinned ?? false,
       lastActivityMs: Math.max(...group.map((s) => s.updatedAt)),
-      aggregateStatus: aggregateStatus(group),
+      aggregateStatus: aggregateStatus(group, deps.nowMs),
       sessionCount: group.length,
       sessions: [...group].toSorted((a, b) => b.updatedAt - a.updatedAt),
     }))

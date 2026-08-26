@@ -89,6 +89,7 @@ const view = (board: unknown, nowMs = NOW) => viewOf()(JSON.stringify(board), nu
 /** 一個貼合 aggregateStatus 的 session，讓沒有指定 sessions 的案例仍是真實形狀。 */
 const SESSION_FOR: Record<string, Record<string, unknown>> = {
   busy: { nativeStatus: 'busy', lifecycle: 'running' },
+  done: { nativeStatus: 'idle', lifecycle: 'running', idleSince: NOW - 60_000 },
   crashed: { nativeStatus: 'idle', lifecycle: 'crashed' },
   idle: { nativeStatus: 'idle', lifecycle: 'running' },
   null: { nativeStatus: 'idle', lifecycle: 'ended_clean' },
@@ -243,10 +244,46 @@ test('每一種狀態畫成它自己的顏色 —— 對調要抓得到', () => 
   // abandoned one green — passed.
   const dotOf = evalFn(widget(), 'dotOf') as unknown as (s: string | null) => string | null
   assert.equal(dotOf('busy'), '#4ade80')
+  assert.equal(dotOf('done'), '#60a5fa')
   assert.equal(dotOf('crashed'), '#f87171')
   assert.match(dotOf('idle') ?? '', /^rgba/)
   assert.equal(dotOf(null), null, 'aggregateStatus 為 null 代表全部結束：不畫點')
   assert.equal(dotOf('ended'), null, "aggregateStatus 永遠不會是 'ended'")
+})
+
+test('桌面的點用形狀分狀態，不是只有顏色', () => {
+  // rowOf 的 shape 欄位要對四種狀態給出四個不同的字符，不能還是四個同色
+  // 不同的圓 —— 紅綠色盲下 busy 的綠 ● 與 crashed 的紅 ● 是同一個東西。
+  const shapeOf = (aggregateStatus: string) =>
+    (view(board({ projects: [proj({ aggregateStatus })] })) as
+      unknown as { rows: { shape: string }[] }).rows[0]?.shape
+  const shapes = new Set(['crashed', 'done', 'busy', 'idle'].map((k) => shapeOf(k)))
+  assert.equal(shapes.size, 4, [...shapes].join('、'))
+})
+
+test('低信心用 ? 後綴，不佔用形狀', () => {
+  // 形狀讓給狀態之後，信心跟選單列與終端機一樣掛問號，不能反過來讓信心
+  // 高低換出不同的形狀 —— 那樣使用者連狀態本身都認不出來。
+  const rowOf = (sessions: unknown[]) =>
+    (view(board({ projects: [proj({ aggregateStatus: 'crashed', sessions })] })) as
+      unknown as { rows: { shape: string; uncertain: boolean }[] }).rows[0]
+  const low = rowOf([{ nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'low' }])
+  const high = rowOf([{ nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'high' }])
+  assert.equal(low?.shape, high?.shape, '信心不該換形狀，一樣是中斷的 ✕')
+  assert.equal(low?.uncertain, true)
+  assert.equal(high?.uncertain, false)
+})
+
+test('標題把 done 排在 crashed 之後、busy 之前', () => {
+  const doneWord = (view(board({
+    projects: [proj({ aggregateStatus: 'done' }), proj({ aggregateStatus: 'busy' })],
+  })) as unknown as { title: { word: string } }).title.word
+  assert.match(doneWord, /^1 跑完/, doneWord)
+
+  const crashedWins = (view(board({
+    projects: [proj({ aggregateStatus: 'crashed' }), proj({ aggregateStatus: 'done' })],
+  })) as unknown as { title: { word: string } }).title.word
+  assert.match(crashedWins, /^1 中斷/, crashedWins)
 })
 
 test('只有那個 session 自己在跑才顯示動作 —— 跟選單列同一條規則', () => {
@@ -404,7 +441,7 @@ test('釘選的專案帶著 📌 —— 選單列一直有畫', () => {
 })
 
 test('低信心的狀態要標出來，不能把猜測畫成確定', () => {
-  // The menu bar draws `●? 已中斷` when lifecycleConfidence is low. The widget
+  // The menu bar draws `✕? 已中斷` when lifecycleConfidence is low. The widget
   // drew a solid red dot either way — a guess presented as a fact.
   const low = { nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'low' }
   const high = { nativeStatus: 'idle', lifecycle: 'crashed', lifecycleConfidence: 'high' }
@@ -467,12 +504,45 @@ test('Codex 的低信心 running 也要跟高信心的分開畫（規格 §6）'
 test('全部結束的低信心專案不會變成看不見的點', () => {
   // aggregateStatus 為 null 時 dot 是 null，JSX 畫的是 transparent ——
   // 於是 >6 小時那段的 ◍ 等於看不見。低信心的標記不該依賴顏色。
+  // pinned: true，否則這個全結束的專案會被摺進 foldedCount、根本不出現在
+  // rows 裡，rows[0] 就變成 undefined，兩個 assert.equal 對著 undefined
+  // 恆真地通過。
   const rows = (view(board({
     projects: [proj({
       aggregateStatus: null,
+      pinned: true,
       sessions: [{ nativeStatus: null, lifecycle: 'ended_clean', lifecycleConfidence: 'low' }],
     })],
   })) as unknown as { rows: { uncertain: boolean; dot: string | null }[] }).rows
   assert.equal(rows[0]?.uncertain, true)
   assert.equal(rows[0]?.dot, null, '不畫點是對的')
+})
+
+test('全部結束的專案摺起來，不出現在 rows 裡 —— 跟終端機同一條線', () => {
+  const v = view(board({
+    projects: [
+      proj({ name: 'alive', aggregateStatus: 'busy' }),
+      proj({ name: 'dead', aggregateStatus: null }),
+    ],
+  })) as unknown as { rows: { name: string }[]; foldedCount: number }
+  assert.equal(v.rows.length, 1)
+  assert.equal(v.rows[0]?.name, 'alive')
+  assert.equal(v.foldedCount, 1)
+})
+
+test('釘選的專案即使全結束也不摺，不計入 foldedCount', () => {
+  const v = view(board({
+    projects: [proj({ name: 'pinneddead', aggregateStatus: null, pinned: true })],
+  })) as unknown as { rows: { name: string }[]; foldedCount: number }
+  assert.equal(v.rows.length, 1)
+  assert.equal(v.rows[0]?.name, 'pinneddead')
+  assert.equal(v.foldedCount, 0)
+})
+
+test('中斷的專案摺不進去 —— aggregateStatus 是 crashed 不是 null', () => {
+  const v = view(board({
+    projects: [proj({ name: 'broken', aggregateStatus: 'crashed' })],
+  })) as unknown as { rows: { name: string }[]; foldedCount: number }
+  assert.equal(v.rows.length, 1)
+  assert.equal(v.foldedCount, 0)
 })

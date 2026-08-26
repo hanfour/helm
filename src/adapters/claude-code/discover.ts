@@ -2,6 +2,8 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HelmPaths } from '../../paths.ts'
 import type { DiscoveredSession, RegistryEntry } from '../../types.ts'
+import { loadEntrypointCache, resolveEntrypoint, type EntrypointCache } from './cc-meta.ts'
+import { originOfEntrypoint } from './origin.ts'
 import { readRegistry } from './registry.ts'
 import { scanTranscripts, type TranscriptFile } from './scan.ts'
 import { createSubdirReader, resolveSlug, slugifyCwd } from './slug.ts'
@@ -31,6 +33,8 @@ export interface DiscoverDeps {
   subdirs: (dir: string) => readonly string[]
   /** Collapses casing and symlink differences so two sources agree on one path. */
   canonicalPath: (path: string) => string
+  /** entrypoint 的快取。呼叫端負責在收集結束後 flush。 */
+  entrypointCache: EntrypointCache
 }
 
 /**
@@ -54,7 +58,7 @@ export interface DiscoverDeps {
 export function discoverClaudeCode(
   paths: HelmPaths,
   opts: DiscoverOptions,
-  deps: DiscoverDeps = defaultDeps(),
+  deps: DiscoverDeps = defaultDeps(join(paths.helmHome, 'cc-meta.json')),
 ): DiscoverResult {
   const { entries, invalid } = readRegistry(paths.claudeSessions)
   // The window is a scan bound *and* a display rule, and the two must agree on
@@ -80,8 +84,9 @@ export function discoverClaudeCode(
   const known = new Set(entries.map((e) => e.sessionId))
   const historical = transcripts
     .filter((t) => !known.has(t.sessionId))
-    .flatMap((t) => fromTranscript(t, resolved, canonical))
+    .flatMap((t) => fromTranscript(t, resolved, canonical, deps.entrypointCache))
 
+  deps.entrypointCache.flush()
   return {
     sessions: [...live, ...historical].toSorted((a, b) => b.updatedAt - a.updatedAt),
     invalid,
@@ -106,8 +111,12 @@ function fromRegistry(
     // about when the user last did something here.
     updatedAt: Math.max(e.updatedAt, transcript?.mtimeMs ?? 0),
     nativeStatus: e.status,
+    // 只有 registry 明說閒著才有值。`statusUpdatedAt` 缺席時退回 registry 自己
+    // 的 `updatedAt`，那也是 Claude Code 寫的、沒有混進 transcript mtime。
+    idleSince: e.status === 'idle' ? (e.statusUpdatedAt ?? e.updatedAt) : null,
     kind: e.kind,
     name: e.name,
+    origin: originOfEntrypoint(e.entrypoint),
     // The direct lookup is the fallback for a transcript the scan could not
     // see at all — an unreadable project directory, or a race with Claude Code
     // creating the file between the scan and now.
@@ -126,6 +135,7 @@ function fromTranscript(
   t: TranscriptFile,
   resolved: (slug: string) => string | null,
   canonical: (path: string) => string,
+  cache: EntrypointCache,
 ): DiscoveredSession[] {
   const cwd = resolved(t.slug)
   // An unresolvable slug means no such directory exists any more (temp dirs,
@@ -141,8 +151,12 @@ function fromTranscript(
     startedAt: t.birthtimeMs,
     updatedAt: t.mtimeMs,
     nativeStatus: null,
+    // 沒有 registry 就沒有這個依據。這種 session 會被 lifecycle 判成
+    // ended_clean，在 statusOf 走到時間判斷之前就 return 了。
+    idleSince: null,
     kind: 'interactive',
     name: '',
+    origin: originOfEntrypoint(resolveEntrypoint(t.path, t.sizeBytes, cache)),
     transcriptPath: t.path,
     transcriptMtimeMs: t.mtimeMs,
   }]
@@ -167,8 +181,12 @@ function findTranscript(projectsDir: string, cwd: string, sessionId: string): st
   return existsSync(candidate) ? candidate : null
 }
 
-function defaultDeps(): DiscoverDeps {
-  return { subdirs: createSubdirReader(), canonicalPath: canonicalPath }
+function defaultDeps(cacheFile: string): DiscoverDeps {
+  return {
+    subdirs: createSubdirReader(),
+    canonicalPath: canonicalPath,
+    entrypointCache: loadEntrypointCache(cacheFile),
+  }
 }
 
 /**
