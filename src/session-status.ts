@@ -21,8 +21,14 @@ export function statusOf(s: SessionState, nowMs: number): StatusKey {
   if (s.lifecycle === 'ended_clean') return 'ended'
   if (s.nativeStatus === 'busy') return 'busy'
   // 回滾開關（spec §14）。上線後若發現「跑完了」誤判率高，設這個環境變數就
-  // 退回舊行為，不必改 code 重裝。只影響這個 CLI 行程看得到的環境變數，
-  // 桌面卡片走的是 widget.ts 的複本，見那份檔案裡對應的說明。
+  // 退回舊行為，不必改 code 重裝。但這裡讀到的是「這個行程」的環境變數，
+  // 涵蓋範圍只有 helm status／helm sessions／helm open 這三個直接繼承使用者
+  // shell 環境的呼叫。SwiftBar 選單列與 Übersicht 桌面卡片這兩個面都不會
+  // 因為使用者事後在終端機 export 這個變數而變：`helm menu` 是 SwiftBar
+  // plugin（`#!/bin/sh` + `exec ... menu`，見 hook/install.ts:248）啟動的子
+  // 行程，環境定格在 SwiftBar 啟動當下；桌面卡片走的是 widget.ts 的複本，
+  // 那份刻意不讀 process.env，理由見那份檔案裡對應的說明。要讓選單列與桌面
+  // 卡片也退回舊行為，得走 git revert 再重跑 helm install。
   if (process.env['HELM_NO_DONE'] !== undefined) return 'idle'
   // 「沒看到它忙」不等於「看到它閒」。registry 讀不到、status 是模型不認得的
   // 值（Claude Code 已經有第三個值 shell）都落在這裡。
