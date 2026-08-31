@@ -112,7 +112,7 @@ Port 固定 7391。沒有特別理由，只是確認過不與本機既有服務�
 
 | 檔案 | 做什麼 |
 |---|---|
-| `src/serve/bind.ts` | 解析 Tailscale 位址，拿不到就明確失敗 |
+| `src/serve/bind.ts` | 讀這台機器的網路介面找出 tailnet 位址，拿不到就明確失敗 |
 | `src/serve/payload.ts` | 把 `Board` 轉成頁面吃的形狀 |
 | `src/serve/server.ts` | 建 server 與路由 |
 | `src/serve/page.ts` | 頁面 HTML |
