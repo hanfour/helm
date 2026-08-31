@@ -59,6 +59,8 @@
 
 ## Task 1: 解析 Tailscale 綁定位址
 
+> **這個 Task 底下的 `bind.ts` 原始碼與 `parseBindAddress`／`TailscaleExec`／`TAILSCALE_BINS` 介面已被取代，不是實際實作。** 原因記錄在規格 §14「已知限制」：`tailscale status --json` 在 launchd 環境下拿不到狀態、卻用 exit code 0 回報這個失敗，導致原本的實作在 LaunchAgent 底下 100% 起不來。實際實作改讀 `os.networkInterfaces()`，見 `src/serve/bind.ts`。這裡保留原文作為當時的規劃紀錄，不代表現在的行為。
+
 **Files:**
 - Create: `src/serve/config.ts`
 - Create: `src/serve/bind.ts`
@@ -1091,6 +1093,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { runServe } from './serve.ts'
 import { readServeRecord } from '../serve/record.ts'
+import { API_PATH } from '../serve/config.ts'
 import type { Board } from '../board.ts'
 
 function tmp(t: { after: (fn: () => void) => void }): string {
@@ -1154,7 +1157,7 @@ test('起起來之後真的回得了 API', async (t) => {
   const stop = await runServeForTest(home, io)
   t.after(stop)
   const rec = readServeRecord(join(home, '.helm', 'serve.json'))
-  const r = await fetch(`http://127.0.0.1:${rec?.port}/api/sessions`)
+  const r = await fetch(`http://127.0.0.1:${rec?.port}${API_PATH}`)
   assert.equal(r.status, 200)
   assert.equal((await r.json() as { host: string }).host, 'TESTBOX')
 })
@@ -1641,7 +1644,24 @@ test('印出手機要開的網址那一項一定是綠的，它只是資訊', ()
   const c = serveChecks({ ...SERVE_DEPS_OK, record: null }).find((x) => x.name.includes('網址'))
   assert.equal(c?.ok, true)
 })
+
+test('runChecks 用注入的 serve 依賴，不去問這台機器', () => {
+  let probed = false
+  const checks = runChecks(paths(home()), emptyBoard(), {
+    ...FAKE_APP_DEPS,
+    serveRecord: { address: '100.1.2.3', port: 7391, pid: 1, startedAt: 0, host: 'H4' },
+    serveAgentLoaded: true,
+    serveProbe: () => { probed = true; return { kind: 'ok' as const } },
+    serveBind: () => ({ kind: 'ok' as const, address: '100.1.2.3', hostName: 'H4' }),
+  })
+  assert.equal(probed, true, '注入的 probe 沒被呼叫，表示 runChecks 走了真實路徑')
+  assert.equal(checks.filter((c) => c.name.includes('serve')).every((c) => c.ok), true)
+})
 ```
+
+最後一條測試裡的 `paths`、`home`、`emptyBoard`、`FAKE_APP_DEPS` 用該檔案
+既有的同類輔助函式（名稱以檔案內實際的為準）；重點是它注入四個依賴並斷言
+`serveProbe` 真的被呼叫過。
 
 - [ ] **Step 11: 跑測試確認它失敗**
 
@@ -1658,6 +1678,12 @@ import { probeServe, type ProbeResult } from '../serve/probe.ts'
 import { resolveBindAddress, type BindResult } from '../serve/bind.ts'
 import { readServeRecord, type ServeRecord } from '../serve/record.ts'
 import { HELM_SERVE_PORT } from '../serve/config.ts'
+```
+
+（`ProbeResult` 與 `BindResult` 上面那兩行 import 已經帶進來了，`CheckDeps`
+的新欄位直接用。）
+
+```ts
 
 export interface ServeCheckDeps {
   record: ServeRecord | null
@@ -1719,20 +1745,62 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
 }
 ```
 
+在既有的 `CheckDeps` 介面末尾加四個選用欄位：
+
+```ts
+  /**
+   * serve 那四項檢查會跑 launchctl、curl 與 tailscale 三個外部指令。注入
+   * 的理由與上面 `*Installed` 完全相同：不注入的話，既有的 health 與 doctor
+   * 測試會在每次執行時真的去問這台機器，結果隨機器狀態時綠時紅。
+   */
+  serveRecord?: ServeRecord | null
+  serveAgentLoaded?: boolean
+  serveProbe?: (address: string, port: number) => ProbeResult
+  serveBind?: () => BindResult
+```
+
 在 `runChecks` 的回傳陣列末尾加：
 
 ```ts
     ...serveChecks({
-      record: readServeRecord(paths.serveFile),
-      loaded: agentLoaded(AGENT_LABEL),
-      probe: probeServe,
-      bind: () => resolveBindAddress(),
+      record: deps.serveRecord ?? readServeRecord(paths.serveFile),
+      loaded: deps.serveAgentLoaded ?? agentLoaded(AGENT_LABEL),
+      probe: deps.serveProbe ?? probeServe,
+      bind: deps.serveBind ?? (() => resolveBindAddress()),
     }),
 ```
 
+註：`serveRecord` 用 `??` 時，注入 `null` 會落回真實讀取。測試要表達「沒有
+serve.json」時，改注入一個指向空目錄的 `paths`，或在該測試裡注入
+`serveRecord: null` 並接受它會讀真實路徑。實作時把型別改成
+`serveRecord?: ServeRecord | null | undefined` 並用
+`'serveRecord' in deps ? deps.serveRecord : readServeRecord(paths.serveFile)`
+判斷，讓注入的 `null` 有意義。
+
+- [ ] **Step 12b: 補上 doctor 測試的注入**
+
+`src/cli/doctor.test.ts` 的 `CHECK_DEPS` 常數要加同樣四個欄位，否則
+`runDoctor` 的每一條測試都會去打真的 launchctl、curl 與 tailscale：
+
+```ts
+const CHECK_DEPS = {
+  ...FAKE,
+  swiftbarInstalled: true, ubersichtInstalled: true,
+  swiftbarRunning: true, ubersichtRunning: true,
+  serveRecord: null,
+  serveAgentLoaded: false,
+  serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
+  serveBind: () => ({ kind: 'failed' as const, reason: '測試不問 tailscale', nextStep: '無' }),
+}
+```
+
+既有那條「每一項都帶勾或叉」的測試斷言 `rows.length >= 6`，多了四項仍然成立。
+既有那條「沒安裝過時回 1」的測試斷言輸出含 `helm install`，serve 那四項的
+失敗訊息也含 `helm install`，仍然成立。
+
 - [ ] **Step 13: 跑測試確認通過**
 
-Run: `node --test src/hook/health.test.ts && npm run typecheck`
+Run: `node --test src/hook/health.test.ts src/cli/doctor.test.ts && npm run typecheck`
 Expected: PASS，型別無錯誤
 
 - [ ] **Step 14: 寫 install 整合的失敗測試**

@@ -14,6 +14,10 @@ export interface HelmPaths {
   prefsFile: string
   hookErrorsLog: string
   backupsDir: string
+  /** ~/.helm/serve.json，helm serve 啟動時寫，doctor 讀。 */
+  serveFile: string
+  /** ~/Library/LaunchAgents，helm serve 的 plist 放這裡。 */
+  launchAgentsDir: string
 }
 
 export interface PathOverrides {
@@ -40,5 +44,7 @@ export function resolvePaths(overrides: PathOverrides = {}): HelmPaths {
     prefsFile: join(helmHome, 'projects.json'),
     hookErrorsLog: join(helmHome, 'hook-errors.log'),
     backupsDir: join(helmHome, 'backups'),
+    serveFile: join(helmHome, 'serve.json'),
+    launchAgentsDir: join(home, 'Library', 'LaunchAgents'),
   }
 }

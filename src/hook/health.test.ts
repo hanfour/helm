@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePaths } from '../paths.ts'
-import { APP_PROCESS_PATTERNS, runChecks, sweepStaleLive, type Check } from './health.ts'
+import { APP_PROCESS_PATTERNS, runChecks, serveChecks, sweepStaleLive, type Check } from './health.ts'
 import type { CheckDeps } from './health.ts'
 import type { Board } from '../board.ts'
 import type { SessionState } from '../types.ts'
@@ -85,6 +85,12 @@ const checksOf = (home: string, b = board(), extra: CheckDeps = {}) =>
     // 那兩個 app 而時綠時紅。個別測試仍可用 extra 覆寫。
     swiftbarRunning: true,
     ubersichtRunning: true,
+    // 同樣的理由用在 serve 那四項：不注入的話，每條既有測試都會真的去問
+    // 這台機器的 launchctl，以及這台機器真的網路介面。
+    serveRecord: null,
+    serveAgentLoaded: false,
+    serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
+    serveBind: () => ({ kind: 'failed' as const, reason: '測試不讀真的網路介面', nextStep: '無' }),
     ...extra,
   })
 
@@ -622,4 +628,80 @@ test('丟給 pgrep 的樣式必須是純 ASCII —— 行程名是 NFD，字面�
     assert.equal(pattern, pattern.normalize('NFD'), `${app} 的樣式在 NFD 下會變形`)
     assert.match(pattern, /\.app\/Contents\/MacOS$/, `${app} 要比對執行檔路徑而非行程名`)
   }
+})
+
+const SERVE_DEPS_OK = {
+  record: { address: '100.1.2.3', port: 7391, pid: 1, startedAt: 0, host: 'H4' },
+  loaded: true,
+  probe: () => ({ kind: 'ok' as const }),
+  bind: () => ({ kind: 'ok' as const, address: '100.1.2.3', hostName: 'H4' }),
+}
+
+test('serve 一切正常時四項全綠', () => {
+  const checks = serveChecks(SERVE_DEPS_OK)
+  assert.equal(checks.length, 4)
+  assert.equal(checks.every((c) => c.ok), true)
+})
+
+test('沒有 serve.json 時說沒安裝，並給下一步', () => {
+  const checks = serveChecks({ ...SERVE_DEPS_OK, record: null })
+  const failed = checks.filter((c) => !c.ok)
+  assert.notEqual(failed.length, 0)
+  assert.match(failed.map((c) => c.detail).join(''), /helm install/)
+})
+
+test('plist 沒載入時那一項是紅的', () => {
+  const c = serveChecks({ ...SERVE_DEPS_OK, loaded: false }).find((x) => x.name.includes('LaunchAgent'))
+  assert.equal(c?.ok, false)
+})
+
+test('打不通時那一項是紅的，即使 plist 有載入', () => {
+  const checks = serveChecks({ ...SERVE_DEPS_OK, probe: () => ({ kind: 'failed' as const, reason: '連不上' }) })
+  const c = checks.find((x) => x.name.includes('連得上'))
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /連不上/)
+})
+
+test('Tailscale 位址變了要指出來，即使服務還打得通', () => {
+  const checks = serveChecks({
+    ...SERVE_DEPS_OK,
+    bind: () => ({ kind: 'ok' as const, address: '100.9.9.9', hostName: 'H4' }),
+  })
+  const c = checks.find((x) => x.name.includes('位址'))
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /100\.9\.9\.9/)
+  assert.match(c?.detail ?? '', /100\.1\.2\.3/)
+})
+
+test('沒有 serve.json 時位址那一項說的是「無從比對」，不是「綁在（不知道）」', () => {
+  // 原本會印「服務綁在（不知道），但這台機器現在的位址是 X。重跑 helm serve」
+  // —— 那描述的是一個不存在的服務的綁定狀態。
+  const c = serveChecks({ ...SERVE_DEPS_OK, record: null }).find((x) => x.name.includes('位址'))
+  assert.equal(c?.ok, false)
+  assert.equal(c?.detail.includes('不知道）'), false, c?.detail)
+  assert.match(c?.detail ?? '', /serve\.json/)
+  assert.match(c?.detail ?? '', /100\.1\.2\.3/, '現在的位址仍然要印出來')
+})
+
+test('打得通但 plist 沒載入時，以打得通為準說服務活著', () => {
+  const checks = serveChecks({ ...SERVE_DEPS_OK, loaded: false })
+  const c = checks.find((x) => x.name.includes('連得上'))
+  assert.equal(c?.ok, true)
+})
+
+test('印出手機要開的網址那一項一定是綠的，它只是資訊', () => {
+  const c = serveChecks({ ...SERVE_DEPS_OK, record: null }).find((x) => x.name.includes('網址'))
+  assert.equal(c?.ok, true)
+})
+
+test('runChecks 用注入的 serve 依賴，不去問這台機器', () => {
+  let probed = false
+  const checks = checksOf(home(), board(), {
+    serveRecord: { address: '100.1.2.3', port: 7391, pid: 1, startedAt: 0, host: 'H4' },
+    serveAgentLoaded: true,
+    serveProbe: () => { probed = true; return { kind: 'ok' as const } },
+    serveBind: () => ({ kind: 'ok' as const, address: '100.1.2.3', hostName: 'H4' }),
+  })
+  assert.equal(probed, true, '注入的 probe 沒被呼叫，表示 runChecks 走了真實路徑')
+  assert.equal(checks.filter((c) => c.name.includes('serve')).every((c) => c.ok), true)
 })

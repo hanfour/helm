@@ -23,6 +23,11 @@ const FAKE = {
   ubersicht: NO_PREFS,
   swiftbarInstalled: true,
   ubersichtInstalled: true,
+  // install 的 serve 那一段同樣不能取決於這台機器：沒注入的話，寫不寫 plist
+  // 要看跑測試的那台機器此刻有沒有 tailnet 位址。
+  hasTailnetAddress: true,
+  agentLoaded: () => false,
+  bootoutAgent: () => true,
 }
 // *Running 跟 *Installed 一樣要注入，否則 doctor 的測試會隨這台機器此刻有沒有
 // 開那兩個 app 而時綠時紅。
@@ -30,6 +35,10 @@ const CHECK_DEPS = {
   ...FAKE,
   swiftbarInstalled: true, ubersichtInstalled: true,
   swiftbarRunning: true, ubersichtRunning: true,
+  serveRecord: null,
+  serveAgentLoaded: false,
+  serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
+  serveBind: () => ({ kind: 'failed' as const, reason: '測試不讀真的網路介面', nextStep: '無' }),
 }
 
 test('沒安裝過時回 1 並指出缺什麼', () => {
