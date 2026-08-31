@@ -27,6 +27,14 @@ test('頁面把過期門檻寫進腳本，不是另外寫死一個數字', () =>
   assert.ok(renderPage().includes(String(STALE_MS)))
 })
 
+test('副標限制成兩行，長指令不會吃掉半個手機畫面', () => {
+  // hook 把 summary 截到 200 字元，在手機寬度下那是五行。實測過沒有這條
+  // 限制時，一個 session 就佔掉半個螢幕。
+  const css = renderPage()
+  assert.match(css, /-webkit-line-clamp:\s*2/)
+  assert.match(css, /overflow:\s*hidden/)
+})
+
 test('頁面沒有外部資源，離線也能畫', () => {
   const html = renderPage()
   assert.equal(/<script[^>]+src=/.test(html), false)

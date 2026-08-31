@@ -169,7 +169,14 @@ export function renderPage(): string {
   .proj h2 { font-size: 15px; margin: 0 0 6px; }
   .s { padding: 8px 0; border-top: 1px solid rgba(128,128,128,.25); }
   .s .name { font-weight: 600; }
-  .s .sub { color: #888; font-size: 13px; }
+  /*
+   * 副標最多兩行。hook 把 summary 截到 200 字元，那在終端機是一行，在手機的
+   * 螢幕寬度下會變成五行，一個 session 就吃掉半個畫面而看板要滑很久。
+   * 兩行放得下「哪個工具、在做什麼」，其餘交給省略號。
+   */
+  .s .sub { color: #888; font-size: 13px;
+            display: -webkit-box; -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
          margin-right: 6px; vertical-align: middle; background: #bbb; }
   .running .dot { background: #2e9e4f; }
