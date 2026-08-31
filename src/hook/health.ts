@@ -173,7 +173,9 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
   const bound = deps.bind()
   const addrOk = address !== null && bound.kind === 'ok' && bound.address === address
   const addrCheck: Check = {
-    name: 'Tailscale 位址沒有變',
+    // 與規格 §9 判準 3 用同一個說法：「這台機器現在的 tailnet 位址」，不是
+    // 「Tailscale 位址」—— 兩者說的是同一件事，但這裡改成跟規格一致的用字。
+    name: 'tailnet 位址沒有變',
     ok: addrOk,
     // 沒有 serve.json 時要說「無從比對」，不是「服務綁在（不知道）」—— 後者
     // 描述的是一個不存在的服務的綁定狀態，而那正是這個專案一再犯的錯。
