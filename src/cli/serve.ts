@@ -3,8 +3,9 @@ import { createHelmServer } from '../serve/server.ts'
 import { resolveBindAddress, type BindResult } from '../serve/bind.ts'
 import { HELM_SERVE_PORT } from '../serve/config.ts'
 import { writeServeRecord } from '../serve/record.ts'
-import { resolvePaths } from '../paths.ts'
+import { resolvePaths, type HelmPaths } from '../paths.ts'
 import { collectStatus } from './status.ts'
+import { queryProcesses } from '../adapters/claude-code/processes.ts'
 import type { Board } from '../board.ts'
 
 export interface ServeOverrides {
@@ -25,13 +26,28 @@ export interface ServeOverrides {
 }
 
 /**
+ * 常駐服務每次請求算一次狀態，而且明確地不 fork PR 更新。
+ *
+ * `collectStatus` 結尾會在快取過期時 fork 一個 detached 的 `gh`，但這份
+ * payload 根本不帶 `prs` 與 `prDegraded`，那份工作沒有消費者。觸發者是一個
+ * 遠端請求，發生在一個 24 小時常駐的行程裡 —— `collectStatus` 的第四個參數
+ * 就是為這件事準備的。
+ */
+export function serveBoard(paths: HelmPaths, collect = collectStatus): Board {
+  return collect(paths, Date.now(), queryProcesses, NO_PR_REFRESH)
+}
+
+/** 具名，這樣測試看得出 serve 交出去的不是真的那一個。 */
+export const NO_PR_REFRESH = (): void => {}
+
+/**
  * `helm serve`：起一個唯讀服務，綁在這台機器的 Tailscale 位址上。
  *
  * 拿不到位址就退出。退回綁 `0.0.0.0` 會把看板開在整個區網上，那是使用者
  * 沒有要求的事。
  */
 export async function runServe(
-  _argv: readonly string[],
+  argv: readonly string[],
   overrides: Partial<ServeOverrides> = {},
 ): Promise<number> {
   const write = overrides.write ?? ((s: string) => { process.stdout.write(s) })
@@ -39,14 +55,26 @@ export async function runServe(
   const paths = resolvePaths(overrides.home === undefined ? {} : { home: overrides.home })
   const port = overrides.port ?? HELM_SERVE_PORT
 
+  // `serve` 一個參數都不吃。默默忽略的話，`helm serve --port 8080` 會照常起在
+  // 7391，而使用者以為他換了 port —— 又一個「回報成功但事情沒發生」。
+  if (argv.length > 0) {
+    writeErr(`helm serve 不接受參數（收到 ${argv.join(' ')}）。port 固定 ${HELM_SERVE_PORT}，說明請跑 helm help。\n`)
+    return 2
+  }
+
   const bound = (overrides.bind ?? (() => resolveBindAddress()))()
   if (bound.kind === 'failed') {
     writeErr(`helm serve 起不來：${bound.reason}\n下一步：${bound.nextStep}\n`)
     return 1
   }
 
-  const board = overrides.board ?? (() => collectStatus(paths, Date.now()))
-  const server = createHelmServer({ board, hostName: bound.hostName, now: () => Date.now() })
+  const board = overrides.board ?? (() => serveBoard(paths))
+  const server = createHelmServer({
+    board,
+    hostName: bound.hostName,
+    bindAddress: bound.address,
+    now: () => Date.now(),
+  })
 
   try {
     await new Promise<void>((resolve, reject) => {
