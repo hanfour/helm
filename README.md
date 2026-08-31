@@ -28,6 +28,7 @@ PR
 - PR 追蹤：[`gh`](https://cli.github.com)（選用）
 - 選單列看板：[SwiftBar](https://swiftbar.app)（`brew install --cask swiftbar`）
 - 桌面看板：[Übersicht](https://tracesof.net/uebersicht/)（`brew install --cask ubersicht`）
+- 手機看板：[Tailscale](https://tailscale.com)（選用）
 
 兩個 GUI app 都是選用的。沒裝的話 `helm status` 在終端機一樣能用。
 
@@ -39,12 +40,13 @@ cd ~/helm && npm install
 node src/cli/main.ts install
 ```
 
-`install` 會做四件事，每一件都印出來：
+`install` 會做五件事，每一件都印出來：
 
 1. 在 `~/.claude/settings.json` 裡加一個 PreToolUse hook（**先備份**，只加一筆，其餘設定不動）
 2. 建立 `~/.helm/live`
 3. 寫一個 wrapper 到 `~/.local/bin/helm`
 4. 把 plugin / widget 裝進 SwiftBar 與 Übersicht **實際掃描的**資料夾
+5. 寫一個 LaunchAgent 到 `~/Library/LaunchAgents`，讓 `helm serve` 常駐
 
 隨時可以收回：
 
@@ -67,6 +69,7 @@ helm uninstall    # 移除 hook 與看板，還原被 helm 改過的設定
 | `helm hide\|show <專案>` | 從看板隱藏 |
 | `helm doctor` | 檢查 hook、資料來源、兩個 app 的整合是否真的能運作 |
 | `helm menu` | 輸出 SwiftBar 格式（由 plugin 呼叫） |
+| `helm serve` | 起一個唯讀服務，讓同一個 tailnet 上的手機看得到這台的 session |
 | `helm pr-refresh` | 在背景更新 PR 狀態（由看板自己呼叫，不必手動跑） |
 
 專案名可以只打一部分。對不上唯一目標時會列出候選讓你選，不會自己挑一個。
@@ -78,6 +81,8 @@ helm uninstall    # 移除 hook 與看板，還原被 helm 改過的設定
 **「此刻正在跑什麼」來自一個 PreToolUse hook。** 它是一個沒有任何 import 的 `.mjs`（type stripping 每次要 ~21 ms，而這東西在你每一次工具呼叫前都會跑），寫一行 JSON 到 `~/.helm/live/<session-id>.json`，然後結束。它以 `async` 安裝，永遠不會擋住工具呼叫；任何路徑都 exit 0；寫入是 temp + rename。
 
 **Codex 的判定一律標為低信心。** 它沒有 hook 也沒有 PID 註冊表，所以「還在跑嗎」只能從行程表比對 cwd、加上檔案的 mtime 推出來。UI 因此把它跟 Claude Code 那些有註冊表撐著的判定分開畫（選單列 `●?`、桌面 `◍`）。超過六小時沒動靜的 Codex session 不會被說成「中斷」——那時 helm 其實不知道它是當機還是正常關掉，所以什麼都不宣稱。
+
+**手機上的看板走 Tailscale，不走雲端。** `helm serve` 起一個唯讀的 HTTP 服務，綁在這台機器的 Tailscale 位址上（開機時解析，不寫死；拿不到位址就明確失敗，不會退回綁 `0.0.0.0` 把看板開在整個區網上）。同一個 tailnet 上的手機開 `http://<位址>:7391` 就看得到，`helm doctor` 會印出那個網址。頁面每 5 秒問一次，連續兩次沒收到就說「連不上」並標出最後一次收到資料的時間，不會繼續畫舊快照。
 
 **PR 狀態永遠不在刷新路徑上。** 一次 `gh` 查詢實測 1.9 秒，而看板每 5 秒重畫一次——兩者絕不能相遇。看板只讀一個 60 秒的快取，過期時 fork 一個 detached 行程去更新，自己立刻用舊資料畫完。`gh` 沒裝、沒登入、憑證失效、額度用完，各自顯示成一行帶下一步的灰字，而不是一個會被讀成「你沒有 PR」的空白。
 
