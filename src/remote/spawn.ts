@@ -14,12 +14,8 @@ const ENTRY = fileURLToPath(new URL('../cli/main.ts', import.meta.url))
  * user who had gh installed all along.
  *
  * `pgrep` and `lsof` need no such help; both are in the bare PATH.
- *
- * 匯出的原因：`serve/bind.ts` 找 Tailscale CLI 是同一題，規格 §8 明文要求沿用
- * 同一份清單。各自抄一份的話，日後有人往這裡加一個套件管理員的目錄，另一邊
- * 不會跟著走。
  */
-export const TOOL_DIRS = [
+const TOOL_DIRS = [
   '/opt/homebrew/bin',
   '/usr/local/bin',
   '/opt/local/bin',
