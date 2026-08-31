@@ -32,6 +32,8 @@ export const PAGE_SCRIPT = `
 const POLL_MS = ${POLL_MS}
 const STALE_MS = ${STALE_MS}
 const PAINT_MS = ${PAINT_MS}
+/** 與 \`src/render/sessions.ts\` 的 \`SHORT_ID\` 同一個數字，見 \`displayName\`。 */
+const SHORT_ID = 8
 let lastOk = 0
 /** helm 回了非 200 時，它寫在 body 裡的原因。連不上時是 null。 */
 let serverError = null
@@ -68,12 +70,21 @@ function render(p) {
       const low = s.confidence === 'low' ? ' low' : ''
       const what = s.live ? esc(s.live.toolName) + ': ' + esc(s.live.summary) : ''
       return '<div class="s ' + cls + low + '">' +
-        '<span class="dot"></span><span class="name">' + esc(s.name) + '</span>' +
+        '<span class="dot"></span><span class="name">' + esc(displayName(s)) + '</span>' +
         '<div class="sub">' + ago(s.updatedAt) + (what ? '　' + what : '') + '</div></div>'
     }).join('')
     parts.push('<div class="proj"><h2>' + esc(proj.name) + '</h2>' + rows + '</div>')
   }
   document.getElementById('body').innerHTML = parts.join('')
+}
+
+/**
+ * 已結束的 session 沒有 registry 檔，\`name\` 因此是空字串。終端機的
+ * \`src/render/sessions.ts\` 遇到這種 session 一律顯示 session id 前 8 碼，
+ * 這裡照同一個規則退回，不然畫面上只剩一個點，認不出是哪一個 session。
+ */
+function displayName(s) {
+  return s.name === '' ? s.id.slice(0, SHORT_ID) : s.name
 }
 
 function esc(s) {

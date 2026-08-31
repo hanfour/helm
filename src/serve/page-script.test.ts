@@ -52,6 +52,7 @@ interface Harness {
   clock: { now: number }
   respond: (r: Responder) => void
   esc: (s: string) => string
+  displayName: (s: { id: string; name: string }) => string
   paintStaleness: () => void
   tick: () => Promise<void>
   banner: StubElement
@@ -102,6 +103,7 @@ function boot(initial: Responder): Harness {
     clock,
     respond: (r) => { responder = r },
     esc: ctx['esc'] as (s: string) => string,
+    displayName: ctx['displayName'] as (s: { id: string; name: string }) => string,
     paintStaleness: ctx['paintStaleness'] as () => void,
     tick: ctx['tick'] as () => Promise<void>,
     banner: els['banner'] as StubElement,
@@ -265,6 +267,32 @@ test('esc 跳脫 &、<、>、雙引號與單引號', () => {
   const h = boot(ok(payload()))
   assert.equal(h.esc('<b>&"\'</b>'), '&lt;b&gt;&amp;&quot;&#39;&lt;/b&gt;')
   assert.equal(h.esc(''), '')
+})
+
+test('name 是空字串時退回顯示 session id 前 8 碼', async () => {
+  // 已結束的 session 沒有 registry 檔，name 因此是空字串。與
+  // src/render/sessions.ts 的終端機規則一致：退回 id 前 8 碼，不是留白。
+  const h = boot(ok(payload()))
+  assert.equal(h.displayName({ id: 'afa12e56789', name: '' }), 'afa12e56')
+})
+
+test('name 有值時照樣顯示 name，不會被 id 蓋掉', async () => {
+  const h = boot(ok(payload()))
+  assert.equal(h.displayName({ id: 'afa12e56789', name: 'proj-01' }), 'proj-01')
+})
+
+test('已結束的 session 沒有 name 時，畫面上顯示的是 id 前 8 碼而不是空白', async () => {
+  const p = payload()
+  const projects = p['projects'] as Array<{ sessions: Array<Record<string, unknown>> }>
+  const session = projects[0]?.sessions[0]
+  if (session !== undefined) {
+    session['name'] = ''
+    session['id'] = 'afa12e56-dead-beef'
+  }
+  const h = boot(ok(p))
+  await flush()
+  assert.ok(h.body.innerHTML.includes('afa12e56'), h.body.innerHTML)
+  assert.ok(!h.body.innerHTML.includes('class="name"></span>'), h.body.innerHTML)
 })
 
 test('session 名帶標籤時不會變成頁面上的元素', async () => {
