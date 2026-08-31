@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseBindAddress, resolveBindAddress } from './bind.ts'
+import { join } from 'node:path'
+import { parseBindAddress, resolveBindAddress, TAILSCALE_BINS, tailscaleInstalled } from './bind.ts'
+import { TOOL_DIRS } from '../remote/spawn.ts'
 
 const OK_JSON = JSON.stringify({
   Self: {
@@ -65,4 +67,20 @@ test('exec 丟例外時是失敗，不是崩潰', () => {
 test('exec 正常時走 parseBindAddress', () => {
   const r = resolveBindAddress(() => OK_JSON)
   assert.equal(r.kind, 'ok')
+})
+
+test('四個位置任何一個有就算裝了，都沒有才算沒裝', () => {
+  assert.equal(tailscaleInstalled(() => false), false)
+  for (const bin of TAILSCALE_BINS) {
+    assert.equal(tailscaleInstalled((p) => p === bin), true, `${bin} 沒被算進去`)
+  }
+})
+
+test('找 tailscale 的目錄沿用 spawn.ts 的 TOOL_DIRS，不是另抄一份', () => {
+  // 規格 §8 明文要求沿用同一份清單。抄成四條完整路徑的話，日後有人往
+  // TOOL_DIRS 加一個套件管理員的目錄，這裡不會跟著走。
+  for (const dir of TOOL_DIRS) {
+    assert.ok(TAILSCALE_BINS.includes(join(dir, 'tailscale')), `${dir} 沒被涵蓋`)
+  }
+  assert.ok(TAILSCALE_BINS[0]?.includes('Tailscale.app'), 'app bundle 那條要排最前面')
 })

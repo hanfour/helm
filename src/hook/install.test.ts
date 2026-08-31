@@ -28,6 +28,12 @@ const DEPS = {
   // in ~/SwiftBar with one pointing at its own fixture.
   swiftbar: NO_PREFS,
   ubersicht: NO_PREFS,
+  // serve 那三項的理由完全相同。不注入的話，install 寫不寫 plist 取決於跑測試
+  // 的機器上有沒有裝 Tailscale，而 uninstall 會去問真的 launchd —— 最壞的情況
+  // 是把使用者此刻正在用的 com.helm.serve 停掉。
+  tailscaleInstalled: true,
+  agentLoaded: () => false,
+  bootoutAgent: () => true,
 }
 
 /**
@@ -846,4 +852,89 @@ test('uninstall 不刪 live 檔', () => {
   writeFileSync(live, '{}')
   uninstallHook(resolvePaths({ home: h }), DEPS)
   assert.equal(existsSync(live), true)
+})
+
+test('沒有 Tailscale 的機器不寫 plist —— 那份 plist 只會讓 launchd 永遠重啟它', () => {
+  // KeepAlive + 每次啟動都拿不到位址而退出 = 無止境的重啟迴圈，持續吃 CPU、
+  // 持續把 serve.err.log 撐大，而 README 把 Tailscale 列為選用。
+  const h = home()
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, tailscaleInstalled: false })
+  assert.equal(existsSync(join(h, ...PLIST)), false)
+  assert.ok(
+    report.warnings.some((w) => w.includes('Tailscale') && w.includes('brew')),
+    report.warnings.join('\n'),
+  )
+})
+
+test('沒有 Tailscale 也不擋其餘安裝', () => {
+  const h = home({})
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, tailscaleInstalled: false })
+  assert.equal(report.ok, true, report.warnings.join('\n'))
+  assert.equal(hasHelmHook(readSettings(h)), true)
+})
+
+test('plist 帶 ThrottleInterval —— 開機時 Tailscale 還沒連上是合理狀態', () => {
+  const h = home()
+  installHook(resolvePaths({ home: h }), DEPS)
+  const plist = readFileSync(join(h, ...PLIST), 'utf8')
+  assert.match(plist, /<key>ThrottleInterval<\/key>\s*<integer>(\d+)<\/integer>/)
+  const seconds = Number(/<integer>(\d+)<\/integer>/.exec(plist)?.[1] ?? '0')
+  assert.ok(seconds >= 60, `10 秒重試一次太密：${seconds}`)
+})
+
+test('job 已經載入時給的是 kickstart，不是註定失敗的 load', () => {
+  // 重裝之後 plist 換了（repo 搬家、Node 升級），跑著的 job 還是舊的那一份，
+  // 而 doctor 三項全綠。這就是「檔案都更新了、檢查全綠、實際跑的是舊的」。
+  const h = home()
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, agentLoaded: () => true })
+  const serve = report.warnings.filter((w) => w.includes('helm serve'))
+  assert.ok(serve.some((w) => w.includes('kickstart')), serve.join('\n'))
+  assert.ok(!serve.some((w) => w.includes('launchctl load')), serve.join('\n'))
+})
+
+test('job 沒載入時才給 launchctl load', () => {
+  const h = home()
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, agentLoaded: () => false })
+  const serve = report.warnings.filter((w) => w.includes('helm serve'))
+  assert.ok(serve.some((w) => w.includes('launchctl load')), serve.join('\n'))
+  assert.ok(!serve.some((w) => w.includes('kickstart')), serve.join('\n'))
+})
+
+test('uninstall 會停掉跑著的 job，並且是回報事實而不是假設', () => {
+  // 刪掉 plist 不會讓已載入的 job 停下來：它會服務到下次重開機，而 serve.json
+  // 已經被刪了，doctor 說不知道服務在哪，手機上的頁面還在更新。
+  const h = home()
+  const paths = resolvePaths({ home: h })
+  installHook(paths, DEPS)
+  let booted = 0
+  const report = uninstallHook(paths, {
+    ...DEPS, agentLoaded: () => true, bootoutAgent: () => { booted++; return true },
+  })
+  assert.equal(booted, 1)
+  assert.ok(report.steps.some((s) => s.includes('已停掉') && s.includes('com.helm.serve')), report.steps.join('\n'))
+  assert.ok(!report.warnings.some((w) => w.includes('bootout')), report.warnings.join('\n'))
+})
+
+test('uninstall 停不掉時退回一句警告，並附上指令', () => {
+  const h = home()
+  const paths = resolvePaths({ home: h })
+  installHook(paths, DEPS)
+  const report = uninstallHook(paths, {
+    ...DEPS, agentLoaded: () => true, bootoutAgent: () => false,
+  })
+  assert.ok(!report.steps.some((s) => s.includes('已停掉')), report.steps.join('\n'))
+  assert.ok(report.warnings.some((w) => w.includes('bootout')), report.warnings.join('\n'))
+})
+
+test('job 沒載入時 uninstall 完全不提 bootout', () => {
+  const h = home()
+  const paths = resolvePaths({ home: h })
+  installHook(paths, DEPS)
+  let booted = 0
+  const report = uninstallHook(paths, {
+    ...DEPS, agentLoaded: () => false, bootoutAgent: () => { booted++; return true },
+  })
+  assert.equal(booted, 0, '沒載入就不該去停')
+  assert.ok(!report.warnings.some((w) => w.includes('bootout')), report.warnings.join('\n'))
+  assert.ok(!report.steps.some((s) => s.includes('已停掉')), report.steps.join('\n'))
 })

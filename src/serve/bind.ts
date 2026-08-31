@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { TOOL_DIRS } from '../remote/spawn.ts'
 
 export type BindResult =
   | { kind: 'ok'; address: string; hostName: string }
@@ -14,14 +16,27 @@ export type TailscaleExec = () => string
  * App Store 版與官網版都把它放在 app bundle 裡，brew 與 MacPorts 各有各的
  * 位置。這裡不靠 PATH：`serve` 由 launchd 啟動，那裡的 PATH 只有
  * `/usr/bin:/bin:/usr/sbin:/sbin`，四個目錄裡沒有任何一個放得下它。
- * `remote/spawn.ts` 為 `gh` 解過同一題。
+ * `remote/spawn.ts` 為 `gh` 解過同一題，所以套件管理員的目錄直接沿用它的
+ * `TOOL_DIRS`（規格 §8）。app bundle 那條是 Tailscale 獨有的，排在最前面。
  */
-const TAILSCALE_BINS = [
+export const TAILSCALE_BINS = [
   '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
-  '/opt/homebrew/bin/tailscale',
-  '/usr/local/bin/tailscale',
-  '/opt/local/bin/tailscale',
+  ...TOOL_DIRS.map((d) => join(d, 'tailscale')),
 ]
+
+/**
+ * Tailscale CLI 在不在這台機器上。
+ *
+ * `install` 用它決定要不要寫 LaunchAgent：沒有 Tailscale 的機器上，`serve`
+ * 每次啟動都會失敗退出，而 `KeepAlive` 會讓 launchd 一直把它拉回來。裝一份
+ * 註定重啟到天荒地老的 plist，比不裝更糟。
+ *
+ * `exists` 注入是為了讓兩個分支都測得到：直接呼叫的話，答案取決於跑測試的
+ * 那台機器上有沒有裝 Tailscale。
+ */
+export function tailscaleInstalled(exists: (path: string) => boolean = existsSync): boolean {
+  return TAILSCALE_BINS.some((p) => exists(p))
+}
 
 export function defaultTailscaleExec(): TailscaleExec {
   return () => {

@@ -18,7 +18,10 @@ import {
 import type { ScannedDir } from './scan-dir.ts'
 import { appInstalled } from './app-present.ts'
 import { buildWidget, WIDGET_MARKER, WIDGET_NAME } from './widget.ts'
-import { AGENT_LABEL, agentPlistPath, renderAgentPlist } from '../serve/agent.ts'
+import {
+  AGENT_LABEL, agentLoaded, agentPlistPath, bootoutAgent, renderAgentPlist,
+} from '../serve/agent.ts'
+import { tailscaleInstalled } from '../serve/bind.ts'
 
 const SWIFTBAR_APP = '/Applications/SwiftBar.app'
 const UBERSICHT_APP = '/Applications/Übersicht.app'
@@ -85,6 +88,18 @@ export interface InstallDeps {
   /** Likewise for the desktop widget. */
   ubersichtInstalled?: boolean
   ubersicht?: UbersichtDeps
+  /**
+   * 手機看板那一項，理由與上面兩個 `*Installed` 完全相同：不注入的話，
+   * install 寫不寫 plist 會取決於跑測試的機器上有沒有裝 Tailscale。
+   */
+  tailscaleInstalled?: boolean
+  /**
+   * LaunchAgent 此刻載入了沒有。install 用它決定下一步該說 load 還是
+   * kickstart，uninstall 用它決定要不要停。注入是為了不去問這台機器的 launchd。
+   */
+  agentLoaded?: () => boolean
+  /** 停掉已載入的 LaunchAgent，回傳有沒有真的停掉。 */
+  bootoutAgent?: () => boolean
 }
 
 export interface InstallReport {
@@ -196,17 +211,11 @@ function apply(
 
   // 與兩個 GUI app 一樣獨立處理：LaunchAgents 目錄不可寫時，不能連帶讓
   // 前面已經完成的步驟變成沒回報。
-  isolate('helm serve', () => {
-    const plist = agentPlistPath(paths)
-    mkdirSync(dirname(plist), { recursive: true })
-    writeFileSync(plist, renderAgentPlist({
-      nodeBin,
-      entry: entryRaw,
-      logDir: paths.helmHome,
-    }), { encoding: 'utf8', mode: 0o644 })
-    steps.push(`已寫入 ${plist}`)
-    warnings.push(`helm serve 要 launchctl load ${plist} 或重新登入才會開始跑。`)
-  }, warnings)
+  isolate(
+    'helm serve',
+    () => installAgent(paths, deps, { nodeBin, entryRaw }, steps, warnings),
+    warnings,
+  )
 
   if (!onPath(dirname(wrapper))) {
     warnings.push(`${dirname(wrapper)} 不在 PATH 上，直接打 helm 會找不到。把它加進 shell 設定即可。`)
@@ -335,6 +344,73 @@ function installWidget(
   }
 }
 
+/**
+ * 手機看板的常駐服務。
+ *
+ * 第一件事與隔壁兩個 app 相同：問這台機器有沒有那個東西。沒有 Tailscale 的
+ * 機器上 `helm serve` 每次啟動都會拿不到位址而退出，而 plist 的 `KeepAlive`
+ * 會讓 launchd 一直把它拉回來 —— 持續的 CPU、持續增長的 serve.err.log，而
+ * README 把 Tailscale 列為選用，這台機器沒有做錯任何事。
+ */
+function installAgent(
+  paths: HelmPaths,
+  deps: InstallDeps,
+  invocation: { nodeBin: string; entryRaw: string },
+  steps: string[],
+  warnings: string[],
+): void {
+  if (!(deps.tailscaleInstalled ?? tailscaleInstalled())) {
+    warnings.push(
+      '找不到 Tailscale，手機看板尚未啟用，LaunchAgent 也不會安裝'
+      + '（裝了只會每隔幾分鐘重啟一次，永遠起不來）。'
+      + '安裝方式：brew install --cask tailscale，登入後重跑 helm install。',
+    )
+    return
+  }
+  const plist = agentPlistPath(paths)
+  mkdirSync(dirname(plist), { recursive: true })
+  writeFileSync(plist, renderAgentPlist({
+    nodeBin: invocation.nodeBin,
+    entry: invocation.entryRaw,
+    logDir: paths.helmHome,
+  }), { encoding: 'utf8', mode: 0o644 })
+  steps.push(`已寫入 ${plist}`)
+  // 已經載入的 job 不會因為 plist 的內容變了就跟著換，而 `launchctl load` 對
+  // 它會直接失敗。每一次重裝都是這個情況：plist 指向新的 repo 或新的 Node，
+  // 跑著的還是舊的那一份，doctor 三項全綠 —— 跟 plugin 裝到 app 不掃描的
+  // 資料夾那次同一個形狀。
+  warnings.push(isAgentLoaded(deps)
+    ? `helm serve 已經在跑，它讀的還是舊的設定。執行 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它換上剛寫入的這一份。`
+    : `helm serve 要 launchctl load ${plist} 或重新登入才會開始跑。`)
+}
+
+function isAgentLoaded(deps: InstallDeps): boolean {
+  return (deps.agentLoaded ?? (() => agentLoaded(AGENT_LABEL)))()
+}
+
+/**
+ * 停掉跑著的服務。
+ *
+ * 刪掉 plist 不會讓已載入的 job 停下來，它會一直服務到下次重開機；而那時
+ * `serve.json` 已經被刪了，`doctor` 說「不知道服務綁在哪裡」，手機上的頁面
+ * 卻還在正常更新 —— 使用者剛剛才看到「解除安裝完成」。
+ *
+ * 沒載入就整句不印：helm 手上有 `agentLoaded`，沒有理由用「如果它還在跑」
+ * 這種假設句去描述一件它查得到的事。
+ */
+function stopAgent(deps: InstallDeps, steps: string[], warnings: string[]): void {
+  if (!isAgentLoaded(deps)) return
+  if ((deps.bootoutAgent ?? (() => bootoutAgent(AGENT_LABEL)))()) {
+    steps.push(`已停掉 ${AGENT_LABEL}，手機上的看板不會再更新`)
+    return
+  }
+  warnings.push(
+    `${AGENT_LABEL} 還在跑，helm 停不掉它。`
+    + `請自行執行 launchctl bootout gui/$(id -u)/${AGENT_LABEL}，`
+    + '否則它會一路服務到下次重開機。',
+  )
+}
+
 export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallReport {
   const steps: string[] = []
   const warnings: string[] = []
@@ -367,7 +443,7 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
     rmSync(path, { force: true })
     steps.push(`已移除 ${path}`)
   }
-  warnings.push(`如果 ${AGENT_LABEL} 還在跑，執行 launchctl bootout gui/$(id -u)/${AGENT_LABEL} 停掉它。`)
+  stopAgent(deps, steps, warnings)
 
   // Uninstall must reach every folder helm might have written into, so an
   // unreadable preference falls back to the default here rather than giving
