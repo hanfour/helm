@@ -673,6 +673,16 @@ test('Tailscale 位址變了要指出來，即使服務還打得通', () => {
   assert.match(c?.detail ?? '', /100\.1\.2\.3/)
 })
 
+test('沒有 serve.json 時位址那一項說的是「無從比對」，不是「綁在（不知道）」', () => {
+  // 原本會印「服務綁在（不知道），但這台機器現在的位址是 X。重跑 helm serve」
+  // —— 那描述的是一個不存在的服務的綁定狀態。
+  const c = serveChecks({ ...SERVE_DEPS_OK, record: null }).find((x) => x.name.includes('位址'))
+  assert.equal(c?.ok, false)
+  assert.equal(c?.detail.includes('不知道）'), false, c?.detail)
+  assert.match(c?.detail ?? '', /serve\.json/)
+  assert.match(c?.detail ?? '', /100\.1\.2\.3/, '現在的位址仍然要印出來')
+})
+
 test('打得通但 plist 沒載入時，以打得通為準說服務活著', () => {
   const checks = serveChecks({ ...SERVE_DEPS_OK, loaded: false })
   const c = checks.find((x) => x.name.includes('連得上'))

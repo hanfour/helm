@@ -174,11 +174,15 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
   const addrCheck: Check = {
     name: 'Tailscale 位址沒有變',
     ok: addrOk,
+    // 沒有 serve.json 時要說「無從比對」，不是「服務綁在（不知道）」—— 後者
+    // 描述的是一個不存在的服務的綁定狀態，而那正是這個專案一再犯的錯。
     detail: addrOk
       ? `${address} 仍然是這台機器的位址`
       : bound.kind === 'failed'
         ? `拿不到目前的 Tailscale 位址：${bound.reason}。${bound.nextStep}。`
-        : `服務綁在 ${address ?? '（不知道）'}，但這台機器現在的位址是 ${bound.address}。重跑 helm serve，或 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它重綁。`,
+        : address === null
+          ? `沒有 serve.json，不知道服務綁在哪裡，因此無從比對。這台機器現在的位址是 ${bound.address}。跑 helm install，或手動跑一次 helm serve。`
+          : `服務綁在 ${address}，但這台機器現在的位址是 ${bound.address}。重跑 helm serve，或 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它重綁。`,
   }
 
   const url = address === null ? null : `http://${address}:${port}`
