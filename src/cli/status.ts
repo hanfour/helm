@@ -20,6 +20,9 @@ import { attachTaskStatus } from './task-status-of.ts'
 import type { PrefsIO } from '../hook/defaults.ts'
 import { defaultSwiftBarDeps } from '../hook/swiftbar.ts'
 import { defaultUbersichtDeps } from '../hook/ubersicht.ts'
+import type { BindResult } from '../serve/bind.ts'
+import type { ProbeResult } from '../serve/probe.ts'
+import type { ServeRecord } from '../serve/record.ts'
 
 /** Fast path: no transcript parsing, no network, no LLM (spec 5.1). */
 export function collectStatus(
@@ -137,14 +140,38 @@ export function currentPaths(): HelmPaths {
  * real SwiftBar folder and install into it. That is the shape of both
  * pollution incidents this project has already had.
  */
-export function currentPrefs(): { swiftbar: PrefsIO; ubersicht: PrefsIO } {
+export function currentPrefs(): {
+  swiftbar: PrefsIO
+  ubersicht: PrefsIO
+  serveRecord?: ServeRecord | null
+  serveAgentLoaded?: boolean
+  serveProbe?: (address: string, port: number) => ProbeResult
+  serveBind?: () => BindResult
+} {
   if (process.env['HELM_FAKE_HOME'] === undefined) {
     return { swiftbar: defaultSwiftBarDeps(), ubersicht: defaultUbersichtDeps() }
   }
   const sandboxed: PrefsIO = {
     readPref: () => ({ kind: 'unset' }), writePref: () => {}, clearPref: () => {},
   }
-  return { swiftbar: sandboxed, ubersicht: sandboxed }
+  // `HELM_FAKE_HOME` 只讓 currentPaths() 指向 fixture 目錄，`agentLoaded`
+  // （launchctl）與 resolveBindAddress（tailscale）兩個 serve 檢查用的預設
+  // 函式完全不看路徑，不會因為 fixture home 而被攔下來。跟 gh 那次的教訓
+  // （remote/spawn.ts 的 `spawnRefresh` 需要被明確注入，否則對著 fixture
+  // home 跑的測試會 fork 真的 gh 並覆寫使用者真實的 ~/.helm/prs.json）
+  // 同一個道理：機器層級的外部指令只能在這一層攔，路徑沙箱攔不到它們。
+  return {
+    swiftbar: sandboxed,
+    ubersicht: sandboxed,
+    serveRecord: null,
+    serveAgentLoaded: false,
+    serveProbe: () => ({ kind: 'failed', reason: 'HELM_FAKE_HOME 沙箱環境，不打真的 helm serve' }),
+    serveBind: () => ({
+      kind: 'failed',
+      reason: 'HELM_FAKE_HOME 沙箱環境，不問真的 Tailscale',
+      nextStep: '這是端對端測試用的假環境，不需要處理',
+    }),
+  }
 }
 
 export function useColor(argv: readonly string[]): boolean {

@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { runStatus } from './status.ts'
+import { currentPrefs, runStatus } from './status.ts'
 import { captureSync, scaffoldHome, SCRATCH } from './test-helpers.ts'
 
 after(SCRATCH.cleanup)
@@ -58,5 +58,39 @@ test('NO_COLOR 環境變數也會關掉顏色', () => {
   } finally {
     if (previous === undefined) delete process.env['NO_COLOR']
     else process.env['NO_COLOR'] = previous
+  }
+})
+
+test('HELM_FAKE_HOME 設定時，currentPrefs 連 serve 的四個依賴都給安全預設', () => {
+  // `agentLoaded`（launchctl）與 `resolveBindAddress`（tailscale）不吃路徑
+  // 沙箱：HELM_FAKE_HOME 只讓 currentPaths() 指向 fixture 目錄，這兩個外部
+  // 指令的預設函式完全不看它。這條測試要抓的回歸是「有人日後把 serve 四項
+  // 從這個分支拿掉」—— 拿掉之後，對著 fixture home 跑的端對端測試
+  // （例如 main.test.ts 的 helm doctor）就會真的去 fork launchctl 與
+  // tailscale。
+  const previous = process.env['HELM_FAKE_HOME']
+  process.env['HELM_FAKE_HOME'] = '/fake/home'
+  try {
+    const prefs = currentPrefs()
+    assert.equal(prefs.serveRecord, null)
+    assert.equal(prefs.serveAgentLoaded, false)
+    assert.equal(prefs.serveProbe?.('100.1.2.3', 7391).kind, 'failed')
+    assert.equal(prefs.serveBind?.().kind, 'failed')
+  } finally {
+    if (previous === undefined) delete process.env['HELM_FAKE_HOME']
+    else process.env['HELM_FAKE_HOME'] = previous
+  }
+})
+
+test('沒有 HELM_FAKE_HOME 時，currentPrefs 不覆寫 serve 依賴 —— 正式路徑要吃到 health.ts 自己的真實預設', () => {
+  const previous = process.env['HELM_FAKE_HOME']
+  delete process.env['HELM_FAKE_HOME']
+  try {
+    const prefs = currentPrefs()
+    assert.equal('serveRecord' in prefs, false, '正式路徑不該假裝有安全預設')
+    assert.equal('serveAgentLoaded' in prefs, false)
+  } finally {
+    if (previous === undefined) delete process.env['HELM_FAKE_HOME']
+    else process.env['HELM_FAKE_HOME'] = previous
   }
 })
