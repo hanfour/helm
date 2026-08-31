@@ -46,7 +46,7 @@ node src/cli/main.ts install
 2. 建立 `~/.helm/live`
 3. 寫一個 wrapper 到 `~/.local/bin/helm`
 4. 把 plugin / widget 裝進 SwiftBar 與 Übersicht **實際掃描的**資料夾
-5. 寫一個 LaunchAgent 到 `~/Library/LaunchAgents`，讓 `helm serve` 常駐
+5. 有裝 Tailscale 的話，寫一個 LaunchAgent 到 `~/Library/LaunchAgents`（要 `launchctl load` 或重新登入之後 `helm serve` 才會開始跑）
 
 隨時可以收回：
 
@@ -82,7 +82,7 @@ helm uninstall    # 移除 hook 與看板，還原被 helm 改過的設定
 
 **Codex 的判定一律標為低信心。** 它沒有 hook 也沒有 PID 註冊表，所以「還在跑嗎」只能從行程表比對 cwd、加上檔案的 mtime 推出來。UI 因此把它跟 Claude Code 那些有註冊表撐著的判定分開畫（選單列 `●?`、桌面 `◍`）。超過六小時沒動靜的 Codex session 不會被說成「中斷」——那時 helm 其實不知道它是當機還是正常關掉，所以什麼都不宣稱。
 
-**手機上的看板走 Tailscale，不走雲端。** `helm serve` 起一個唯讀的 HTTP 服務，綁在這台機器的 Tailscale 位址上（開機時解析，不寫死；拿不到位址就明確失敗，不會退回綁 `0.0.0.0` 把看板開在整個區網上）。同一個 tailnet 上的手機開 `http://<位址>:7391` 就看得到，`helm doctor` 會印出那個網址。頁面每 5 秒問一次，連續兩次沒收到就說「連不上」並標出最後一次收到資料的時間，不會繼續畫舊快照。
+**手機上的看板走 Tailscale，不走雲端。** `helm serve` 起一個唯讀的 HTTP 服務，綁在這台機器的 Tailscale 位址上（開機時解析，不寫死；拿不到位址就明確失敗，不會退回綁 `0.0.0.0` 把看板開在整個區網上）。同一個 tailnet 上的手機開 `http://<位址>:7391` 就看得到，`helm doctor` 會印出那個網址。頁面每 5 秒問一次，連續兩個輪詢週期沒收到就說「連不上」並標出最後一次收到資料的時間，不會繼續畫舊快照。服務只回應打到綁定位址或這台機器名字的請求，其餘一律 403。
 
 **PR 狀態永遠不在刷新路徑上。** 一次 `gh` 查詢實測 1.9 秒，而看板每 5 秒重畫一次——兩者絕不能相遇。看板只讀一個 60 秒的快取，過期時 fork 一個 detached 行程去更新，自己立刻用舊資料畫完。`gh` 沒裝、沒登入、憑證失效、額度用完，各自顯示成一行帶下一步的灰字，而不是一個會被讀成「你沒有 PR」的空白。
 
@@ -91,7 +91,7 @@ helm uninstall    # 移除 hook 與看板，還原被 helm 改過的設定
 ## 開發
 
 ```sh
-npm test          # node --test，820 個
+npm test          # node --test，1173 個
 npm run check     # typecheck + 測試 + 覆蓋率
 ```
 
