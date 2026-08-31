@@ -30,6 +30,10 @@ const CHECK_DEPS = {
   ...FAKE,
   swiftbarInstalled: true, ubersichtInstalled: true,
   swiftbarRunning: true, ubersichtRunning: true,
+  serveRecord: null,
+  serveAgentLoaded: false,
+  serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
+  serveBind: () => ({ kind: 'failed' as const, reason: '測試不問 tailscale', nextStep: '無' }),
 }
 
 test('沒安裝過時回 1 並指出缺什麼', () => {

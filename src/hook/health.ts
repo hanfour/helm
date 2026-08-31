@@ -16,6 +16,11 @@ import {
 } from './swiftbar.ts'
 import { defaultUbersichtDeps, resolveWidgetDir, type UbersichtDeps } from './ubersicht.ts'
 import { WIDGET_NAME } from './widget.ts'
+import { agentLoaded, AGENT_LABEL } from '../serve/agent.ts'
+import { probeServe, type ProbeResult } from '../serve/probe.ts'
+import { resolveBindAddress, type BindResult } from '../serve/bind.ts'
+import { readServeRecord, type ServeRecord } from '../serve/record.ts'
+import { HELM_SERVE_PORT } from '../serve/config.ts'
 
 const ORPHAN_MAX_AGE_MS = 30 * 86_400_000
 const ERROR_TAIL_LINES = 5
@@ -47,6 +52,15 @@ export interface CheckDeps {
   /** Injected for the same reason `*Installed` is — see above. */
   swiftbarRunning?: boolean
   ubersichtRunning?: boolean
+  /**
+   * serve 那四項檢查會跑 launchctl、curl 與 tailscale 三個外部指令。注入
+   * 的理由與上面 `*Installed` 完全相同：不注入的話，既有的 health 與 doctor
+   * 測試會在每次執行時真的去問這台機器，結果隨機器狀態時綠時紅。
+   */
+  serveRecord?: ServeRecord | null
+  serveAgentLoaded?: boolean
+  serveProbe?: (address: string, port: number) => ProbeResult
+  serveBind?: () => BindResult
 }
 
 /**
@@ -107,7 +121,74 @@ export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}):
       deps.ubersichtInstalled ?? appInstalled(UBERSICHT_APP, UBERSICHT_BUNDLE),
       deps.ubersichtRunning ?? appRunning(APP_PROCESS_PATTERNS.ubersicht),
     ),
+    ...serveChecks({
+      // `??` 在這裡會讓注入的 `null` 落回真實讀取，測試就沒辦法表達
+      // 「沒有 serve.json」這個狀態，所以改用 `in` 判斷有沒有被注入過。
+      record: 'serveRecord' in deps ? (deps.serveRecord ?? null) : readServeRecord(paths.serveFile),
+      loaded: deps.serveAgentLoaded ?? agentLoaded(AGENT_LABEL),
+      probe: deps.serveProbe ?? probeServe,
+      bind: deps.serveBind ?? (() => resolveBindAddress()),
+    }),
   ]
+}
+
+export interface ServeCheckDeps {
+  record: ServeRecord | null
+  loaded: boolean
+  probe: (address: string, port: number) => ProbeResult
+  bind: () => BindResult
+}
+
+/**
+ * serve 的四項檢查。
+ *
+ * 第一項與第三項讀的都是宣稱，第二項才是實際結果。`serve.json` 在而請求打不
+ * 通，說的是服務死了，不是設定壞了。
+ */
+export function serveChecks(deps: ServeCheckDeps): Check[] {
+  const rec = deps.record
+  const address = rec?.address ?? null
+  const port = rec?.port ?? HELM_SERVE_PORT
+
+  const agent: Check = {
+    name: 'helm serve 的 LaunchAgent',
+    ok: deps.loaded,
+    detail: deps.loaded
+      ? `${AGENT_LABEL} 已載入`
+      : `launchctl 沒有列出 ${AGENT_LABEL}。跑 helm install 安裝，或 launchctl load ~/Library/LaunchAgents/${AGENT_LABEL}.plist 手動載入。`,
+  }
+
+  const probe = address === null
+    ? { kind: 'failed' as const, reason: `沒有 serve.json，不知道服務綁在哪裡。跑 helm install，或手動跑一次 helm serve。` }
+    : deps.probe(address, port)
+  const reachable: Check = {
+    name: 'helm serve 連得上',
+    ok: probe.kind === 'ok',
+    detail: probe.kind === 'ok'
+      ? `${address}:${port} 回了 200`
+      : `${probe.reason}。確認 helm serve 在跑：helm serve 手動起一次看它說什麼。`,
+  }
+
+  const bound = deps.bind()
+  const addrOk = address !== null && bound.kind === 'ok' && bound.address === address
+  const addrCheck: Check = {
+    name: 'Tailscale 位址沒有變',
+    ok: addrOk,
+    detail: addrOk
+      ? `${address} 仍然是這台機器的位址`
+      : bound.kind === 'failed'
+        ? `拿不到目前的 Tailscale 位址：${bound.reason}。${bound.nextStep}。`
+        : `服務綁在 ${address ?? '（不知道）'}，但這台機器現在的位址是 ${bound.address}。重跑 helm serve，或 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它重綁。`,
+  }
+
+  const url = address === null ? null : `http://${address}:${port}`
+  const info: Check = {
+    name: '手機要開的網址',
+    ok: true,
+    detail: url ?? '服務還沒起來，起來之後這裡會印出網址。',
+  }
+
+  return [agent, reachable, addrCheck, info]
 }
 
 /**

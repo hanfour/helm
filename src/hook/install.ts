@@ -18,6 +18,7 @@ import {
 import type { ScannedDir } from './scan-dir.ts'
 import { appInstalled } from './app-present.ts'
 import { buildWidget, WIDGET_MARKER, WIDGET_NAME } from './widget.ts'
+import { AGENT_LABEL, agentPlistPath, renderAgentPlist } from '../serve/agent.ts'
 
 const SWIFTBAR_APP = '/Applications/SwiftBar.app'
 const UBERSICHT_APP = '/Applications/Übersicht.app'
@@ -193,6 +194,20 @@ function apply(
   isolate('SwiftBar', () => installPlugin(paths, deps, invocation, steps, warnings), warnings)
   isolate('Übersicht', () => installWidget(paths, deps, invocation, steps, warnings), warnings)
 
+  // 與兩個 GUI app 一樣獨立處理：LaunchAgents 目錄不可寫時，不能連帶讓
+  // 前面已經完成的步驟變成沒回報。
+  isolate('helm serve', () => {
+    const plist = agentPlistPath(paths)
+    mkdirSync(dirname(plist), { recursive: true })
+    writeFileSync(plist, renderAgentPlist({
+      nodeBin,
+      entry: entryRaw,
+      logDir: paths.helmHome,
+    }), { encoding: 'utf8', mode: 0o644 })
+    steps.push(`已寫入 ${plist}`)
+    warnings.push(`helm serve 要 launchctl load ${plist} 或重新登入才會開始跑。`)
+  }, warnings)
+
   if (!onPath(dirname(wrapper))) {
     warnings.push(`${dirname(wrapper)} 不在 PATH 上，直接打 helm 會找不到。把它加進 shell 設定即可。`)
   }
@@ -343,6 +358,17 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
   const ubersicht = deps.ubersicht ?? defaultUbersichtDeps()
   const pluginDir = resolvePluginDir(paths, swiftbar)
   const widgetDir = resolveWidgetDir(paths, ubersicht)
+
+  // plist 與 serve.json 都是 helm 自己的檔案，不走 isOurScript 那條路徑
+  // （那是給帶內容雜湊的腳本用的）。serve.json 描述的是一個正在跑的服務，
+  // 服務收掉之後留著它，doctor 會拿它去比對一個不存在的東西。
+  for (const path of [agentPlistPath(paths), paths.serveFile]) {
+    if (!existsSync(path)) continue
+    rmSync(path, { force: true })
+    steps.push(`已移除 ${path}`)
+  }
+  warnings.push(`如果 ${AGENT_LABEL} 還在跑，執行 launchctl bootout gui/$(id -u)/${AGENT_LABEL} 停掉它。`)
+
   // Uninstall must reach every folder helm might have written into, so an
   // unreadable preference falls back to the default here rather than giving
   // up — leaving a live plugin behind is the one thing it must never do.

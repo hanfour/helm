@@ -817,3 +817,33 @@ test('資料夾不可用時要說出原因，而不是默默跳過', () => {
   )
   assert.equal(existsSync(join(h, 'SwiftBar', 'helm.5s.sh')), false)
 })
+
+const PLIST = ['Library', 'LaunchAgents', 'com.helm.serve.plist']
+
+test('install 會寫 LaunchAgent 的 plist', () => {
+  const h = home()
+  const report = installHook(resolvePaths({ home: h }), DEPS)
+  assert.equal(existsSync(join(h, ...PLIST)), true)
+  assert.match(report.steps.join('\n'), /com\.helm\.serve\.plist/)
+})
+
+test('uninstall 會移除 plist 與 serve.json', () => {
+  const h = home()
+  installHook(resolvePaths({ home: h }), DEPS)
+  writeFileSync(
+    join(h, '.helm', 'serve.json'),
+    '{"address":"1.2.3.4","port":7391,"pid":1,"startedAt":0,"host":"x"}',
+  )
+  uninstallHook(resolvePaths({ home: h }), DEPS)
+  assert.equal(existsSync(join(h, ...PLIST)), false)
+  assert.equal(existsSync(join(h, '.helm', 'serve.json')), false)
+})
+
+test('uninstall 不刪 live 檔', () => {
+  const h = home()
+  installHook(resolvePaths({ home: h }), DEPS)
+  const live = join(h, '.helm', 'live', 'abc.json')
+  writeFileSync(live, '{}')
+  uninstallHook(resolvePaths({ home: h }), DEPS)
+  assert.equal(existsSync(live), true)
+})
