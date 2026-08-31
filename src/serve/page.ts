@@ -12,6 +12,128 @@ export const POLL_MS = 5_000
 export const STALE_MS = POLL_MS * 2
 
 /**
+ * 重畫橫幅的頻率，刻意與輪詢分開。
+ *
+ * 只在 `tick()` 尾端評估過期的話，「距離上一次 200 超過 STALE_MS」這個條件
+ * 就只會在 t=5、10、15 秒這幾個點被檢查，橫幅的實際落點永遠是 15 秒，而規格
+ * §15 判準 3 寫的是 10 秒。分開之後落點是 10 到 11 秒。
+ */
+export const PAINT_MS = 1_000
+
+/**
+ * 頁面的整段腳本，單獨一個字串。
+ *
+ * 抽出來是為了能測。原本整段 `render`／`esc`／`paintStaleness`／`tick` 從來
+ * 沒有被執行過，測試只對輸出的 HTML 做字串比對 —— 而規格反覆強調的那件事
+ * （拿不到資料時要說出來，不能繼續畫上一份快照）完全活在這段程式碼裡。
+ * `page-script.test.ts` 用 `node:vm` 真的跑它。
+ */
+export const PAGE_SCRIPT = `
+const POLL_MS = ${POLL_MS}
+const STALE_MS = ${STALE_MS}
+const PAINT_MS = ${PAINT_MS}
+let lastOk = 0
+/** helm 回了非 200 時，它寫在 body 裡的原因。連不上時是 null。 */
+let serverError = null
+
+function ago(ms) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+  if (s < 60) return s + ' 秒前'
+  const m = Math.round(s / 60)
+  if (m < 60) return m + ' 分鐘前'
+  const h = Math.round(m / 60)
+  return h < 24 ? h + ' 小時前' : Math.round(h / 24) + ' 天前'
+}
+
+function render(p) {
+  document.getElementById('host').textContent = p.host
+  const total = p.projects.reduce((n, x) => n + x.sessions.length, 0)
+  document.getElementById('meta').textContent =
+    p.projects.length + ' 個專案・' + total + ' 個 session'
+  const parts = []
+  if (p.adapterFailures.length > 0) {
+    parts.push('<div class="banner on">有資料來源失敗了，下面列的不完整：' +
+      p.adapterFailures.map(esc).join('；') + '</div>')
+  }
+  if (p.invalid > 0) {
+    parts.push('<div class="banner on">' + p.invalid + ' 個 registry 檔讀不動，那些 session 判斷不出來。</div>')
+  }
+  if (p.prefsHealth && p.prefsHealth !== 'ok') {
+    parts.push('<div class="banner on">偏好檔讀不動，釘選與隱藏都沒有生效，' +
+      '這份清單可能與那台機器上的 helm status 不一致。</div>')
+  }
+  for (const proj of p.projects) {
+    const rows = proj.sessions.map(function (s) {
+      const cls = s.lifecycle === 'running' ? 'running' : s.lifecycle === 'crashed' ? 'crashed' : ''
+      const low = s.confidence === 'low' ? ' low' : ''
+      const what = s.live ? esc(s.live.toolName) + ': ' + esc(s.live.summary) : ''
+      return '<div class="s ' + cls + low + '">' +
+        '<span class="dot"></span><span class="name">' + esc(s.name) + '</span>' +
+        '<div class="sub">' + ago(s.updatedAt) + (what ? '　' + what : '') + '</div></div>'
+    }).join('')
+    parts.push('<div class="proj"><h2>' + esc(proj.name) + '</h2>' + rows + '</div>')
+  }
+  document.getElementById('body').innerHTML = parts.join('')
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  })
+}
+
+/**
+ * 橫幅說的是三件不同的事，而它們的下一步不一樣：helm 答不出來、從來沒連上、
+ * 曾經連上但斷了。把第一種說成第三種，等於在使用者面前把真正的原因換成三個
+ * 都不對的建議。
+ */
+function paintStaleness() {
+  const b = document.getElementById('banner')
+  if (serverError !== null) {
+    b.textContent = 'helm 答不出來：' + serverError
+    b.classList.add('on')
+    return
+  }
+  if (lastOk !== 0 && Date.now() - lastOk <= STALE_MS) { b.classList.remove('on'); return }
+  b.textContent = lastOk === 0
+    ? '連不上 helm。確認那台 Mac 醒著、在 tailnet 上，而且 helm serve 在跑。'
+    : '連不上 helm，最後一次收到資料是 ' + ago(lastOk) + '。畫面上的內容從那時起就沒更新過。'
+  b.classList.add('on')
+}
+
+async function tick() {
+  try {
+    const r = await fetch('${API_PATH}', { cache: 'no-store', signal: AbortSignal.timeout(POLL_MS) })
+    if (r.ok) {
+      render(await r.json())
+      lastOk = Date.now()
+      serverError = null
+    } else {
+      // helm 有回應，只是算不出這台機器的狀態，而它把原因寫進了 body。
+      // 丟掉那個 body 會讓頁面走進與「連線被拒」完全相同的分支。
+      serverError = reasonOf(await r.text(), r.status)
+    }
+  } catch (e) {
+    // 連線被拒、逾時上限 POLL_MS、回應讀不動，三者都算沒收到。畫面留著舊內容，
+    // 由 paintStaleness 負責說清楚那是舊的。
+    serverError = null
+  }
+  paintStaleness()
+}
+
+function reasonOf(body, status) {
+  const text = String(body).trim()
+  return text === '' ? 'HTTP ' + status : text
+}
+
+tick()
+setInterval(tick, POLL_MS)
+// 與輪詢分開。合在一起的話「超過 10 秒」只會在每個輪詢點被評估，斷線橫幅的
+// 實際落點是 15 秒而不是規格寫的 10 秒。
+setInterval(paintStaleness, PAINT_MS)
+`
+
+/**
  * 整個頁面，單一字串，沒有外部資源。
  *
  * P1 只求可用，版面留給 P3。這裡唯一不能省的是斷線顯示：手機離開 tailnet、
@@ -47,78 +169,7 @@ export function renderPage(): string {
 <div class="meta" id="meta"></div>
 <div class="banner" id="banner"></div>
 <div id="body"></div>
-<script>
-const POLL_MS = ${POLL_MS}
-const STALE_MS = ${STALE_MS}
-let lastOk = 0
-
-function ago(ms) {
-  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
-  if (s < 60) return s + ' 秒前'
-  const m = Math.round(s / 60)
-  if (m < 60) return m + ' 分鐘前'
-  const h = Math.round(m / 60)
-  return h < 24 ? h + ' 小時前' : Math.round(h / 24) + ' 天前'
-}
-
-function render(p) {
-  document.getElementById('host').textContent = p.host
-  const total = p.projects.reduce((n, x) => n + x.sessions.length, 0)
-  document.getElementById('meta').textContent =
-    p.projects.length + ' 個專案・' + total + ' 個 session'
-  const parts = []
-  if (p.adapterFailures.length > 0) {
-    parts.push('<div class="banner on">有資料來源失敗了，下面列的不完整：' +
-      p.adapterFailures.map(esc).join('；') + '</div>')
-  }
-  if (p.invalid > 0) {
-    parts.push('<div class="banner on">' + p.invalid + ' 個 registry 檔讀不動，那些 session 判斷不出來。</div>')
-  }
-  for (const proj of p.projects) {
-    const rows = proj.sessions.map(function (s) {
-      const cls = s.lifecycle === 'running' ? 'running' : s.lifecycle === 'crashed' ? 'crashed' : ''
-      const low = s.confidence === 'low' ? ' low' : ''
-      const what = s.live ? esc(s.live.toolName) + ': ' + esc(s.live.summary) : ''
-      return '<div class="s ' + cls + low + '">' +
-        '<span class="dot"></span><span class="name">' + esc(s.name) + '</span>' +
-        '<div class="sub">' + ago(s.updatedAt) + (what ? '　' + what : '') + '</div></div>'
-    }).join('')
-    parts.push('<div class="proj"><h2>' + esc(proj.name) + '</h2>' + rows + '</div>')
-  }
-  document.getElementById('body').innerHTML = parts.join('')
-}
-
-function esc(s) {
-  return String(s).replace(/[&<>"]/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
-  })
-}
-
-function paintStaleness() {
-  const b = document.getElementById('banner')
-  if (lastOk !== 0 && Date.now() - lastOk <= STALE_MS) { b.classList.remove('on'); return }
-  b.textContent = lastOk === 0
-    ? '連不上 helm。確認那台 Mac 醒著、在 tailnet 上，而且 helm serve 在跑。'
-    : '連不上 helm，最後一次收到資料是 ' + ago(lastOk) + '。畫面上的內容從那時起就沒更新過。'
-  b.classList.add('on')
-}
-
-async function tick() {
-  try {
-    const r = await fetch('${API_PATH}', { cache: 'no-store', signal: AbortSignal.timeout(POLL_MS) })
-    if (!r.ok) throw new Error(String(r.status))
-    render(await r.json())
-    lastOk = Date.now()
-  } catch (e) {
-    // 連線被拒、逾時上限 POLL_MS、回非 200，三者都算沒收到。畫面留著舊內容，
-    // 由 paintStaleness 負責說清楚那是舊的。
-  }
-  paintStaleness()
-}
-
-tick()
-setInterval(tick, POLL_MS)
-</script>
+<script>${PAGE_SCRIPT}</script>
 </html>
 `
 }

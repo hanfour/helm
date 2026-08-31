@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderPage, POLL_MS, STALE_MS } from './page.ts'
+import { PAGE_SCRIPT, renderPage, POLL_MS, STALE_MS } from './page.ts'
 import { API_PATH } from './config.ts'
 
 test('過期門檻是兩個輪詢週期', () => {
@@ -37,6 +37,9 @@ test('每次呼叫產生一樣的字串，沒有夾帶時間或亂數', () => {
   assert.equal(renderPage(), renderPage())
 })
 
-test('頁面設定 fetch 逾時上限為一個輪詢週期，不會無限等待', () => {
-  assert.ok(renderPage().includes('AbortSignal.timeout(POLL_MS)'))
+test('頁面的腳本就是 PAGE_SCRIPT 那一份，不是另外寫一遍', () => {
+  // 逾時上限、斷線落點與 500 的處理都由 page-script.test.ts 實際執行驗證，
+  // 這裡只釘住「被驗的那份程式碼真的有被送到瀏覽器上」。對原始碼字面做
+  // includes 斷言的那條測試已經移除：它測的是字串，不是行為。
+  assert.ok(renderPage().includes(PAGE_SCRIPT))
 })
