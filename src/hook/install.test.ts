@@ -29,9 +29,9 @@ const DEPS = {
   swiftbar: NO_PREFS,
   ubersicht: NO_PREFS,
   // serve 那三項的理由完全相同。不注入的話，install 寫不寫 plist 取決於跑測試
-  // 的機器上有沒有裝 Tailscale，而 uninstall 會去問真的 launchd —— 最壞的情況
+  // 的機器此刻有沒有 tailnet 位址，而 uninstall 會去問真的 launchd，最壞的情況
   // 是把使用者此刻正在用的 com.helm.serve 停掉。
-  tailscaleInstalled: true,
+  hasTailnetAddress: true,
   agentLoaded: () => false,
   bootoutAgent: () => true,
 }
@@ -854,21 +854,24 @@ test('uninstall 不刪 live 檔', () => {
   assert.equal(existsSync(live), true)
 })
 
-test('沒有 Tailscale 的機器不寫 plist —— 那份 plist 只會讓 launchd 永遠重啟它', () => {
+test('沒有 tailnet 位址的機器不寫 plist：那份 plist 只會讓 launchd 永遠重啟它', () => {
   // KeepAlive + 每次啟動都拿不到位址而退出 = 無止境的重啟迴圈，持續吃 CPU、
   // 持續把 serve.err.log 撐大，而 README 把 Tailscale 列為選用。
   const h = home()
-  const report = installHook(resolvePaths({ home: h }), { ...DEPS, tailscaleInstalled: false })
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, hasTailnetAddress: false })
   assert.equal(existsSync(join(h, ...PLIST)), false)
-  assert.ok(
-    report.warnings.some((w) => w.includes('Tailscale') && w.includes('brew')),
-    report.warnings.join('\n'),
-  )
+  const warned = report.warnings.find((w) => w.includes('tailnet'))
+  assert.ok(warned !== undefined, report.warnings.join('\n'))
+  // 文案要描述實際判斷的東西（有沒有位址），不是「找不到 Tailscale」：裝了
+  // Tailscale 但登出的機器也會走到這裡，對他說「去安裝」是錯的。
+  assert.match(warned, /100\.64\.0\.0\/10/)
+  assert.match(warned, /brew install --cask tailscale/)
+  assert.equal(warned.includes('找不到 Tailscale'), false, warned)
 })
 
-test('沒有 Tailscale 也不擋其餘安裝', () => {
+test('沒有 tailnet 位址也不擋其餘安裝', () => {
   const h = home({})
-  const report = installHook(resolvePaths({ home: h }), { ...DEPS, tailscaleInstalled: false })
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, hasTailnetAddress: false })
   assert.equal(report.ok, true, report.warnings.join('\n'))
   assert.equal(hasHelmHook(readSettings(h)), true)
 })

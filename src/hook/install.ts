@@ -21,7 +21,7 @@ import { buildWidget, WIDGET_MARKER, WIDGET_NAME } from './widget.ts'
 import {
   AGENT_LABEL, agentLoaded, agentPlistPath, bootoutAgent, renderAgentPlist,
 } from '../serve/agent.ts'
-import { tailscaleInstalled } from '../serve/bind.ts'
+import { hasTailnetAddress } from '../serve/bind.ts'
 
 const SWIFTBAR_APP = '/Applications/SwiftBar.app'
 const UBERSICHT_APP = '/Applications/Übersicht.app'
@@ -90,9 +90,9 @@ export interface InstallDeps {
   ubersicht?: UbersichtDeps
   /**
    * 手機看板那一項，理由與上面兩個 `*Installed` 完全相同：不注入的話，
-   * install 寫不寫 plist 會取決於跑測試的機器上有沒有裝 Tailscale。
+   * install 寫不寫 plist 會取決於跑測試的機器此刻有沒有 tailnet 位址。
    */
-  tailscaleInstalled?: boolean
+  hasTailnetAddress?: boolean
   /**
    * LaunchAgent 此刻載入了沒有。install 用它決定下一步該說 load 還是
    * kickstart，uninstall 用它決定要不要停。注入是為了不去問這台機器的 launchd。
@@ -347,10 +347,14 @@ function installWidget(
 /**
  * 手機看板的常駐服務。
  *
- * 第一件事與隔壁兩個 app 相同：問這台機器有沒有那個東西。沒有 Tailscale 的
- * 機器上 `helm serve` 每次啟動都會拿不到位址而退出，而 plist 的 `KeepAlive`
- * 會讓 launchd 一直把它拉回來 —— 持續的 CPU、持續增長的 serve.err.log，而
- * README 把 Tailscale 列為選用，這台機器沒有做錯任何事。
+ * 第一件事與隔壁兩個 app 同一個形狀，但問的不是「檔案在不在」而是「現在有
+ * 沒有 tailnet 位址」：`serve` 要綁的就是那個位址，綁不到就每次啟動都失敗
+ * 退出，而 plist 的 `KeepAlive` 會讓 launchd 一直把它拉回來，持續吃 CPU、
+ * 持續把 serve.err.log 撐大。README 把 Tailscale 列為選用，這台機器沒有做錯
+ * 任何事。
+ *
+ * 問位址而不是問檔案，順帶擋掉「裝了 Tailscale 但登出、或退出了 tailnet」
+ * 的機器：檔案檢查會放它過，然後它就落進上面那個重啟迴圈。
  */
 function installAgent(
   paths: HelmPaths,
@@ -359,11 +363,12 @@ function installAgent(
   steps: string[],
   warnings: string[],
 ): void {
-  if (!(deps.tailscaleInstalled ?? tailscaleInstalled())) {
+  if (!(deps.hasTailnetAddress ?? hasTailnetAddress())) {
     warnings.push(
-      '找不到 Tailscale，手機看板尚未啟用，LaunchAgent 也不會安裝'
-      + '（裝了只會每隔幾分鐘重啟一次，永遠起不來）。'
-      + '安裝方式：brew install --cask tailscale，登入後重跑 helm install。',
+      '這台機器現在沒有 tailnet 位址（沒有任何 utun 介面拿到 100.64.0.0/10 範圍的 IPv4），'
+      + '手機看板尚未啟用，LaunchAgent 也不會安裝（裝了只會每 5 分鐘重啟一次，永遠起不來）。'
+      + '確認 Tailscale 已安裝、已登入且這台機器在 tailnet 上，然後重跑 helm install。'
+      + '還沒安裝的話：brew install --cask tailscale。',
     )
     return
   }

@@ -62,12 +62,12 @@ test('NO_COLOR 環境變數也會關掉顏色', () => {
 })
 
 test('HELM_FAKE_HOME 設定時，currentPrefs 連 serve 的四個依賴都給安全預設', () => {
-  // `agentLoaded`（launchctl）與 `resolveBindAddress`（tailscale）不吃路徑
-  // 沙箱：HELM_FAKE_HOME 只讓 currentPaths() 指向 fixture 目錄，這兩個外部
-  // 指令的預設函式完全不看它。這條測試要抓的回歸是「有人日後把 serve 四項
-  // 從這個分支拿掉」—— 拿掉之後，對著 fixture home 跑的端對端測試
-  // （例如 main.test.ts 的 helm doctor）就會真的去 fork launchctl 與
-  // tailscale。
+  // `agentLoaded`（launchctl）與 `resolveBindAddress`（讀這台機器的網路介面）
+  // 不吃路徑沙箱：HELM_FAKE_HOME 只讓 currentPaths() 指向 fixture 目錄，這兩個
+  // 預設函式完全不看它。這條測試要抓的回歸是「有人日後把 serve 四項從這個分支
+  // 拿掉」：拿掉之後，對著 fixture home 跑的端對端測試（例如 main.test.ts 的
+  // helm doctor）就會真的去 fork launchctl，並讓結果隨這台機器在不在 tailnet
+  // 上而時綠時紅。
   const previous = process.env['HELM_FAKE_HOME']
   process.env['HELM_FAKE_HOME'] = '/fake/home'
   try {

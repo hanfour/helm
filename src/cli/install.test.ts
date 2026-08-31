@@ -22,7 +22,7 @@ const FAKE = {
   ubersichtInstalled: true,
   // 同理，serve 那三項也一律注入：不注入的話 uninstall 會去問這台機器的
   // launchd，而它真的有可能把使用者正在用的 com.helm.serve 停掉。
-  tailscaleInstalled: true,
+  hasTailnetAddress: true,
   agentLoaded: () => false,
   bootoutAgent: () => true,
 }

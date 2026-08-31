@@ -155,11 +155,11 @@ export function currentPrefs(): {
     readPref: () => ({ kind: 'unset' }), writePref: () => {}, clearPref: () => {},
   }
   // `HELM_FAKE_HOME` 只讓 currentPaths() 指向 fixture 目錄，`agentLoaded`
-  // （launchctl）與 resolveBindAddress（tailscale）兩個 serve 檢查用的預設
-  // 函式完全不看路徑，不會因為 fixture home 而被攔下來。跟 gh 那次的教訓
-  // （remote/spawn.ts 的 `spawnRefresh` 需要被明確注入，否則對著 fixture
-  // home 跑的測試會 fork 真的 gh 並覆寫使用者真實的 ~/.helm/prs.json）
-  // 同一個道理：機器層級的外部指令只能在這一層攔，路徑沙箱攔不到它們。
+  // （launchctl）與 resolveBindAddress（讀這台機器的網路介面）兩個 serve
+  // 檢查用的預設函式完全不看路徑，不會因為 fixture home 而被攔下來。跟 gh
+  // 那次的教訓（remote/spawn.ts 的 `spawnRefresh` 需要被明確注入，否則對著
+  // fixture home 跑的測試會 fork 真的 gh 並覆寫使用者真實的 ~/.helm/prs.json）
+  // 同一個道理：機器層級的查詢只能在這一層攔，路徑沙箱攔不到它們。
   return {
     swiftbar: sandboxed,
     ubersicht: sandboxed,
@@ -168,7 +168,7 @@ export function currentPrefs(): {
     serveProbe: () => ({ kind: 'failed', reason: 'HELM_FAKE_HOME 沙箱環境，不打真的 helm serve' }),
     serveBind: () => ({
       kind: 'failed',
-      reason: 'HELM_FAKE_HOME 沙箱環境，不問真的 Tailscale',
+      reason: 'HELM_FAKE_HOME 沙箱環境，不讀這台機器真的網路介面',
       nextStep: '這是端對端測試用的假環境，不需要處理',
     }),
   }

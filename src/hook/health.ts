@@ -53,9 +53,10 @@ export interface CheckDeps {
   swiftbarRunning?: boolean
   ubersichtRunning?: boolean
   /**
-   * serve 那四項檢查會跑 launchctl、curl 與 tailscale 三個外部指令。注入
-   * 的理由與上面 `*Installed` 完全相同：不注入的話，既有的 health 與 doctor
-   * 測試會在每次執行時真的去問這台機器，結果隨機器狀態時綠時紅。
+   * serve 那四項檢查會跑 launchctl 與 curl 兩個外部指令，還會讀這台機器的
+   * 網路介面。注入的理由與上面 `*Installed` 完全相同：不注入的話，既有的
+   * health 與 doctor 測試會在每次執行時真的去問這台機器，結果隨機器狀態
+   * 時綠時紅。
    */
   serveRecord?: ServeRecord | null
   serveAgentLoaded?: boolean

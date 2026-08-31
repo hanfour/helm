@@ -86,11 +86,11 @@ const checksOf = (home: string, b = board(), extra: CheckDeps = {}) =>
     swiftbarRunning: true,
     ubersichtRunning: true,
     // 同樣的理由用在 serve 那四項：不注入的話，每條既有測試都會真的去問
-    // 這台機器的 launchctl 與 tailscale。
+    // 這台機器的 launchctl，以及這台機器真的網路介面。
     serveRecord: null,
     serveAgentLoaded: false,
     serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
-    serveBind: () => ({ kind: 'failed' as const, reason: '測試不問 tailscale', nextStep: '無' }),
+    serveBind: () => ({ kind: 'failed' as const, reason: '測試不讀真的網路介面', nextStep: '無' }),
     ...extra,
   })
 
