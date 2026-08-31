@@ -60,7 +60,7 @@ interface TailnetCandidate {
   readonly hasTailscaleUla: boolean
 }
 
-/** 落在 CGNAT 範圍但被介面名稱擋掉的位址，只拿來寫失敗訊息。 */
+/** 落在 CGNAT 範圍但被某個條件擋掉的位址，只拿來寫失敗訊息。 */
 interface RejectedAddress {
   readonly iface: string
   readonly address: string
@@ -87,37 +87,46 @@ export function isTailnetIPv4(address: string): boolean {
 }
 
 function isIPv4(info: NetworkInterfaceInfo): boolean {
-  // Node 24 的 `family` 是 `'IPv4'`／`'IPv6'`，但 Node 18 早期版本一度改成數字
-  // 4／6。位址本身的形狀才是這裡真正在意的事，所以直接看位址。
+  // `package.json` 釘的是 node >=24，這台機器的 `family` 一定是字串
+  // `'IPv4'`／`'IPv6'`，所以這裡兩個條件都能直接查。
   return isTailnetIPv4(info.address) && info.family === 'IPv4'
 }
 
 /**
- * 掃過所有介面，分成「可以綁的」與「在 CGNAT 範圍但介面名稱不對的」。
+ * 掃過所有介面，分成「可以綁的」與兩類「在 CGNAT 範圍但不能綁的」。
  *
- * 第二類不是丟掉就算：它是「這台機器接在行動網路分享上」與「Tailscale 沒
- * 開」兩種情況的分辨依據，失敗訊息要說得出是哪一種。
+ * 兩類都不是丟掉就算：介面名稱不對的那一類是「這台機器接在行動網路分享上」
+ * 與「Tailscale 沒開」兩種情況的分辨依據；loopback 的那一類則是實測會出現的
+ * 狀態（`bind.test.ts` 有一條測試專門走這個狀態）。失敗訊息要說得出實際看到
+ * 了什麼，不能兩類都說成「什麼都沒看到」。
  */
 function collectCandidates(ifaces: NodeJS.Dict<NetworkInterfaceInfo[]>): {
   accepted: readonly TailnetCandidate[]
-  rejected: readonly RejectedAddress[]
+  rejectedByIface: readonly RejectedAddress[]
+  rejectedByLoopback: readonly RejectedAddress[]
 } {
   const accepted: TailnetCandidate[] = []
-  const rejected: RejectedAddress[] = []
+  const rejectedByIface: RejectedAddress[] = []
+  const rejectedByLoopback: RejectedAddress[] = []
   for (const [iface, list] of Object.entries(ifaces)) {
     if (list === undefined) continue
+    const inRange = list.filter((info) => isIPv4(info))
+    if (inRange.length === 0) continue
     // `internal` 是 loopback。127.x 不在 CGNAT 範圍裡，但把條件寫出來比依賴
     // 那個巧合安全。
-    const usable = list.filter((info) => !info.internal && isIPv4(info))
+    const usable = inRange.filter((info) => !info.internal)
+    for (const info of inRange) {
+      if (info.internal) rejectedByLoopback.push({ iface, address: info.address })
+    }
     if (usable.length === 0) continue
     if (!iface.startsWith(TAILNET_IFACE_PREFIX)) {
-      for (const info of usable) rejected.push({ iface, address: info.address })
+      for (const info of usable) rejectedByIface.push({ iface, address: info.address })
       continue
     }
     const hasTailscaleUla = list.some((info) => info.address.startsWith(TAILSCALE_ULA_PREFIX))
     for (const info of usable) accepted.push({ iface, address: info.address, hasTailscaleUla })
   }
-  return { accepted, rejected }
+  return { accepted, rejectedByIface, rejectedByLoopback }
 }
 
 /**
@@ -134,9 +143,12 @@ function pickCandidate(accepted: readonly TailnetCandidate[]): TailnetCandidate 
     .sort((a, b) => Number(b.hasTailscaleUla) - Number(a.hasTailscaleUla))[0]
 }
 
-function noTailnetAddress(rejected: readonly RejectedAddress[]): BindResult {
-  if (rejected.length > 0) {
-    const seen = rejected.map((r) => `${r.iface} 上的 ${r.address}`).join('、')
+function noTailnetAddress(
+  rejectedByIface: readonly RejectedAddress[],
+  rejectedByLoopback: readonly RejectedAddress[],
+): BindResult {
+  if (rejectedByIface.length > 0) {
+    const seen = rejectedByIface.map((r) => `${r.iface} 上的 ${r.address}`).join('、')
     return {
       kind: 'failed',
       reason: `找到 100.64.0.0/10 範圍的位址（${seen}），但都不在 ${TAILNET_IFACE_PREFIX} 介面上，`
@@ -144,6 +156,17 @@ function noTailnetAddress(rejected: readonly RejectedAddress[]): BindResult {
       nextStep: '那個範圍同時也是電信業者 NAT 用的，行動網路分享與部分 ISP 會發這種位址，'
         + `綁上去等於把看板開在別人的區網上。macOS 上的 Tailscale 一定會建立一個 ${TAILNET_IFACE_PREFIX} `
         + '介面，請確認它正在執行且已登入：跑 tailscale status 應該列出這台機器。',
+    }
+  }
+  if (rejectedByLoopback.length > 0) {
+    const seen = rejectedByLoopback.map((r) => `${r.iface} 上的 ${r.address}`).join('、')
+    return {
+      kind: 'failed',
+      reason: `找到 100.64.0.0/10 範圍的位址（${seen}），但都在 loopback 介面上，`
+        + 'helm 不把它們當成 tailnet 位址',
+      nextStep: '這通常表示 Tailscale 沒有把位址設在真的網路介面上。'
+        + '確認 Tailscale 已安裝、已登入，且這台機器已加入 tailnet：'
+        + '跑 tailscale status 應該列出這台機器。',
     }
   }
   return {
@@ -193,9 +216,9 @@ export function resolveBindAddress(
         + `跑一次 node -e "console.log(require('node:os').networkInterfaces())" 看它說什麼。`,
     }
   }
-  const { accepted, rejected } = collectCandidates(ifaces)
+  const { accepted, rejectedByIface, rejectedByLoopback } = collectCandidates(ifaces)
   const chosen = pickCandidate(accepted)
-  if (chosen === undefined) return noTailnetAddress(rejected)
+  if (chosen === undefined) return noTailnetAddress(rejectedByIface, rejectedByLoopback)
   return {
     kind: 'ok',
     address: chosen.address,

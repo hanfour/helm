@@ -137,11 +137,17 @@ test('兩種失敗說的不是同一句話，否則使用者分不出是哪一�
   assert.notEqual(none.reason, wrongIface.reason)
 })
 
-test('loopback 上的 CGNAT 位址不算，即使介面名字對', () => {
+test('loopback 上的 CGNAT 位址不算，即使介面名字對，而且訊息要說得出看到了什麼', () => {
   const r = resolveBindAddress(() => ({
     [`${TAILNET_IFACE_PREFIX}9`]: [v4('100.100.100.100', true)],
   }), NAME)
   assert.equal(r.kind, 'failed')
+  if (r.kind !== 'failed') return
+  // 那個位址確實存在，只是被 loopback 條件濾掉，訊息不能說「沒有任何介面
+  // 拿到」—— 那句話在這個狀態下是假的。
+  assert.match(r.reason, /utun9/, '要指名是哪個介面')
+  assert.match(r.reason, /100\.100\.100\.100/, '要把看到的位址印出來')
+  assert.doesNotMatch(r.reason, /沒有任何介面/, '位址其實看到了，不能說沒看到')
 })
 
 test('只有 IPv6 的 utun 介面不夠：網址列要打的是 IPv4', () => {
