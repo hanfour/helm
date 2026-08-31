@@ -59,6 +59,8 @@
 
 ## Task 1: 解析 Tailscale 綁定位址
 
+> **這個 Task 底下的 `bind.ts` 原始碼與 `parseBindAddress`／`TailscaleExec`／`TAILSCALE_BINS` 介面已被取代，不是實際實作。** 原因記錄在規格 §14「已知限制」：`tailscale status --json` 在 launchd 環境下拿不到狀態、卻用 exit code 0 回報這個失敗，導致原本的實作在 LaunchAgent 底下 100% 起不來。實際實作改讀 `os.networkInterfaces()`，見 `src/serve/bind.ts`。這裡保留原文作為當時的規劃紀錄，不代表現在的行為。
+
 **Files:**
 - Create: `src/serve/config.ts`
 - Create: `src/serve/bind.ts`
