@@ -1,4 +1,5 @@
 import type { Board } from '../board.ts'
+import type { PrefsHealth } from '../projects/prefs.ts'
 import type { Confidence, Lifecycle, NativeStatus, SessionOrigin } from '../types.ts'
 import type { TaskStatus } from '../task-status.ts'
 
@@ -35,6 +36,15 @@ export interface FleetPayload {
   /** 沿用 `Board` 的同名欄位。一個 adapter 整個失敗時，頁面要說得出來。 */
   adapterFailures: string[]
   invalid: number
+  /**
+   * 偏好檔的狀態，同樣沿用 `Board` 的同名欄位。
+   *
+   * 表格、選單列與桌面 widget 三個呈現面都帶著這個訊號，手機這一個是唯一漏掉
+   * 的。偏好檔被隔離時，pinned 的 14 天豁免會失效、hidden 的專案會冒出來，
+   * 手機上的清單就真的與 `helm status` 不一致 —— 而手機正是使用者最沒辦法
+   * 回頭去終端機交叉查證的那一個。
+   */
+  prefsHealth: PrefsHealth
 }
 
 /**
@@ -66,5 +76,6 @@ export function toPayload(board: Board, hostName: string, generatedAt: number): 
     })),
     adapterFailures: [...board.adapterFailures],
     invalid: board.invalid,
+    prefsHealth: board.prefsHealth,
   }
 }

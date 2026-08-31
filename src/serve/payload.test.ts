@@ -18,7 +18,9 @@ function session(over: Partial<SessionState> = {}): SessionState {
     name: 'proj-01',
     origin: 'interactive',
     transcriptPath: '/Users/someone/.claude/projects/x/abc-123.jsonl',
-    transcriptMtimeMs: 2_000,
+    // 每個維度都是不同的值：全部寫 2_000 的話，「updatedAt 對到 updatedAt」
+    // 這條斷言在對到 transcriptMtimeMs 時也會是綠的。
+    transcriptMtimeMs: 2_100,
     idleSince: null,
     lifecycle: 'running',
     lifecycleConfidence: 'high',
@@ -34,7 +36,7 @@ function board(over: Partial<Board> = {}): Board {
       path: '/Users/someone/work/proj',
       name: 'proj',
       pinned: false,
-      lastActivityMs: 2_000,
+      lastActivityMs: 2_500,
       aggregateStatus: 'busy',
       sessionCount: 1,
       sessions: [session()],
@@ -52,6 +54,23 @@ test('帶上機器名與產生時刻', () => {
   const p = toPayload(board(), 'H4', 5_000)
   assert.equal(p.host, 'H4')
   assert.equal(p.generatedAt, 5_000)
+})
+
+test('每個欄位都對到 SessionState 的正確來源', () => {
+  // 型別檢查抓不到 `id: s.name` 這種打錯（兩個都是 string），而這份映射是
+  // P2 跨機器合併時的契約。fixture 裡每個值都刻意不一樣。
+  const s = toPayload(board(), 'H4', 0).projects[0]?.sessions[0]
+  assert.equal(s?.id, 'abc-123')
+  assert.equal(s?.name, 'proj-01')
+  assert.equal(s?.origin, 'interactive')
+  assert.equal(s?.updatedAt, 2_000)
+})
+
+test('專案的名字與釘選狀態也是原樣搬過來', () => {
+  const p = toPayload(board(), 'H4', 0).projects[0]
+  assert.equal(p?.name, 'proj')
+  assert.equal(p?.pinned, false)
+  assert.equal(p?.lastActivityMs, 2_500)
 })
 
 test('lifecycle 原樣搬過來，不重新判定', () => {
@@ -101,6 +120,14 @@ test('adapter 的失敗要帶出去，不吞掉', () => {
   const p = toPayload(board({ adapterFailures: ['codex: EACCES'], invalid: 2 }), 'H4', 0)
   assert.deepEqual(p.adapterFailures, ['codex: EACCES'])
   assert.equal(p.invalid, 2)
+})
+
+test('偏好檔的狀態要帶出去 —— 手機是最沒辦法回頭查證的那一個呈現面', () => {
+  // 偏好檔被隔離時 pinned 的 14 天豁免會失效、hidden 的專案會冒出來，
+  // 手機上的清單就真的與 helm status 不一致。
+  for (const health of ['ok', 'quarantined', 'unreadable'] as const) {
+    assert.equal(toPayload(board({ prefsHealth: health }), 'H4', 0).prefsHealth, health)
+  }
 })
 
 test('沒有專案時是空陣列，仍然帶著機器名與時刻', () => {
