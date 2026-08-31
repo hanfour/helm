@@ -36,3 +36,7 @@ test('頁面沒有外部資源，離線也能畫', () => {
 test('每次呼叫產生一樣的字串，沒有夾帶時間或亂數', () => {
   assert.equal(renderPage(), renderPage())
 })
+
+test('頁面設定 fetch 逾時上限為一個輪詢週期，不會無限等待', () => {
+  assert.ok(renderPage().includes('AbortSignal.timeout(POLL_MS)'))
+})

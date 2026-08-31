@@ -105,12 +105,12 @@ function paintStaleness() {
 
 async function tick() {
   try {
-    const r = await fetch('${API_PATH}', { cache: 'no-store' })
+    const r = await fetch('${API_PATH}', { cache: 'no-store', signal: AbortSignal.timeout(POLL_MS) })
     if (!r.ok) throw new Error(String(r.status))
     render(await r.json())
     lastOk = Date.now()
   } catch (e) {
-    // 逾時、連線被拒、回非 200，三者都算沒收到。畫面留著舊內容，
+    // 連線被拒、逾時上限 POLL_MS、回非 200，三者都算沒收到。畫面留著舊內容，
     // 由 paintStaleness 負責說清楚那是舊的。
   }
   paintStaleness()
