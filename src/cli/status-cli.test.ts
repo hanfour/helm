@@ -122,11 +122,11 @@ test('沒有 HELM_FAKE_HOME 時，currentPrefs 不覆寫 codexInstalled', () => 
   }
 })
 
-test('HELM_FAKE_HOME 設定時，currentPrefs 給 codexHooksFile 與 codexMarkerSeen 安全預設', () => {
+test('HELM_FAKE_HOME 設定時，currentPrefs 給 codexHooks 與 codexMarkerSeen 安全預設', () => {
   const previous = process.env['HELM_FAKE_HOME']
   process.env['HELM_FAKE_HOME'] = '/fake/home'
   try {
-    assert.equal(currentPrefs().codexHooksFile, null)
+    assert.deepEqual(currentPrefs().codexHooks, { kind: 'none' })
     assert.equal(currentPrefs().codexMarkerSeen, false)
   } finally {
     if (previous === undefined) delete process.env['HELM_FAKE_HOME']
@@ -134,12 +134,12 @@ test('HELM_FAKE_HOME 設定時，currentPrefs 給 codexHooksFile 與 codexMarker
   }
 })
 
-test('沒有 HELM_FAKE_HOME 時，currentPrefs 不覆寫 codexHooksFile 與 codexMarkerSeen', () => {
+test('沒有 HELM_FAKE_HOME 時，currentPrefs 不覆寫 codexHooks 與 codexMarkerSeen', () => {
   const previous = process.env['HELM_FAKE_HOME']
   delete process.env['HELM_FAKE_HOME']
   try {
     const prefs = currentPrefs()
-    assert.equal('codexHooksFile' in prefs, false, '正式路徑不該假裝有安全預設')
+    assert.equal('codexHooks' in prefs, false, '正式路徑不該假裝有安全預設')
     assert.equal('codexMarkerSeen' in prefs, false)
   } finally {
     if (previous === undefined) delete process.env['HELM_FAKE_HOME']

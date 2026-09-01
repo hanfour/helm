@@ -18,6 +18,7 @@ import { readLiveMarker } from '../reconcile/live.ts'
 import { renderTable } from '../render/table.ts'
 import { attachTaskStatus } from './task-status-of.ts'
 import type { PrefsIO } from '../hook/defaults.ts'
+import type { CodexHooksRead } from '../hook/health.ts'
 import { defaultSwiftBarDeps } from '../hook/swiftbar.ts'
 import { defaultUbersichtDeps } from '../hook/ubersicht.ts'
 import type { BindResult } from '../serve/bind.ts'
@@ -150,7 +151,7 @@ export function currentPrefs(): {
   serveBind?: () => BindResult
   hasTailnetAddress?: boolean
   codexInstalled?: boolean
-  codexHooksFile?: unknown
+  codexHooks?: CodexHooksRead
   codexMarkerSeen?: boolean
 } {
   if (process.env['HELM_FAKE_HOME'] === undefined) {
@@ -187,12 +188,12 @@ export function currentPrefs(): {
     // 記得同步更新，端對端測試也不會因為 fixture 湊巧帶了一個 .codex
     // 目錄而跑出不是測試明確設定的結果。
     codexInstalled: false,
-    // 同樣的理由用在 codexHooksFile 與 codexMarkerSeen：兩個預設探測函式
+    // 同樣的理由用在 codexHooks 與 codexMarkerSeen：兩個預設探測函式
     // （readCodexHooks、anyCodexMarker）也都是走 currentPaths() 推導出來的
     // 路徑，本來就被 fake home 隔開，這裡給安全預設純粹是為了跟其餘欄位
     // 一致，並避免端對端測試因為 fixture 湊巧留下 Codex 的檔案而跑出不是
     // 測試明確設定的結果。
-    codexHooksFile: null,
+    codexHooks: { kind: 'none' },
     codexMarkerSeen: false,
   }
 }

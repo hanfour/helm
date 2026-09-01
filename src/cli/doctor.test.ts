@@ -41,7 +41,7 @@ const CHECK_DEPS = {
   serveBind: () => ({ kind: 'failed' as const, reason: '測試不讀真的網路介面', nextStep: '無' }),
   // 不注入的話，這些測試會去讀這台機器真的 ~/.codex 與 ~/.helm/live，
   // 結果隨機器狀態時綠時紅。
-  codexHooksFile: null,
+  codexHooks: { kind: 'none' as const },
   codexMarkerSeen: false,
 }
 
