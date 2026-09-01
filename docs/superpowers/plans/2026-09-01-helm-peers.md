@@ -1068,11 +1068,14 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
 
       for (const peer of peers) {
         if (inFlight.has(peer.address)) continue
-        const triedAt = table.get(peer.address)?.triedAt ?? 0
-        // `Math.abs` 是為了時鐘倒退：差值變負的話，只比較大小會判定成
-        // 「才剛抓過」，那台機器就再也不會被刷新。`remote/cache.ts` 的
-        // `shouldRefresh` 是同一個處理。
-        if (Math.abs(now - triedAt) < POLL_MS) continue
+        const snap = table.get(peer.address)
+        // 沒有 snapshot 就一定抓。不要拿 `triedAt` 的預設值 0 去比時間差：
+        // 那是「從沒抓過」的哨兵值，不是一個真的時刻，而 `now` 剛好接近 0 時
+        // （測試裡很常見）那台機器會被判定成「才剛抓過」而永遠不被刷新。
+        //
+        // `Math.abs` 是為了時鐘倒退：差值變負的話，只比較大小同樣會判定成
+        // 才剛抓過。`remote/cache.ts` 的 `shouldRefresh` 是同一個處理。
+        if (snap !== undefined && Math.abs(now - snap.triedAt) < POLL_MS) continue
 
         inFlight.add(peer.address)
         const address = peer.address
@@ -1743,11 +1746,20 @@ git commit -m "feat: /api/fleet 路由，把 peer 快取接到服務上"
 
 - [ ] **Step 1: 改測試（這一步會讓既有測試變紅）**
 
-`src/serve/page-script.test.ts` 的 `boot()` 裡，`ctx` 加一個 `performance`：
+`src/serve/page-script.test.ts` 的 `boot()` 裡，`ctx` 要改兩處。第一，加一個 `performance`：
 
 ```ts
     // 頁面用單調計時算「收到這份之後過了多久」，牆鐘被調整時年齡不會跳。
     performance: { now: () => clock.now },
+```
+
+第二，`getElementById` 現在是 `(id: string) => els[id]`，而 `els` 只有 host／meta／
+banner／body 四個固定 key。頁面新增的 `age-<i>` 是 render 自己寫進 DOM 的，這個 stub
+一律回 undefined，`ageSlots` 會是空的，下面每一條斷言年齡的測試都會失敗而且失敗得很
+像「功能沒做」。改成未知 id 自動建一個，那也才是真的 DOM 的行為：
+
+```ts
+    document: { getElementById: (id: string) => (els[id] ??= element()) },
 ```
 
 在既有的 `payload()` 後面加兩個輔助：
