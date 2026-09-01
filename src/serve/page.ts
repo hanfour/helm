@@ -1,15 +1,7 @@
-import { API_PATH } from './config.ts'
+import { API_PATH, POLL_MS, STALE_MS } from './config.ts'
 
-/** 與看板的重畫頻率一致。 */
-export const POLL_MS = 5_000
-
-/**
- * 多久沒收到 200 就算連不上。
- *
- * 兩個輪詢週期。一次逾時可能只是機器忙，兩次就不是了；而繼續畫上一份快照
- * 假裝一切正常，是這個專案不能犯的那種錯。
- */
-export const STALE_MS = POLL_MS * 2
+// 既有的測試從這裡 import 這兩個常數，re-export 讓那些測試不必跟著改。
+export { POLL_MS, STALE_MS }
 
 /**
  * 重畫橫幅的頻率，刻意與輪詢分開。

@@ -20,6 +20,8 @@ export interface HelmPaths {
   codexHooksFile: string
   /** ~/.helm/serve.json，helm serve 啟動時寫，doctor 讀。 */
   serveFile: string
+  /** ~/.helm/peers.json，要合併進看板的其他機器。 */
+  peersFile: string
   /** ~/Library/LaunchAgents，helm serve 的 plist 放這裡。 */
   launchAgentsDir: string
 }
@@ -51,6 +53,7 @@ export function resolvePaths(overrides: PathOverrides = {}): HelmPaths {
     codexHome: join(home, '.codex'),
     codexHooksFile: join(home, '.codex', 'hooks.json'),
     serveFile: join(helmHome, 'serve.json'),
+    peersFile: join(helmHome, 'peers.json'),
     launchAgentsDir: join(home, 'Library', 'LaunchAgents'),
   }
 }
