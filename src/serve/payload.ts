@@ -1,7 +1,8 @@
+import { z } from 'zod'
 import type { Board } from '../board.ts'
 import type { PrefsHealth } from '../projects/prefs.ts'
 import type { Confidence, Lifecycle, NativeStatus, SessionOrigin } from '../types.ts'
-import type { TaskStatus } from '../task-status.ts'
+import { TASK_STATUSES, type TaskStatus } from '../task-status.ts'
 
 /** 頁面要畫的一個 session。刻意不含本機路徑與 pid。 */
 export interface FleetSession {
@@ -79,3 +80,46 @@ export function toPayload(board: Board, hostName: string, generatedAt: number): 
     prefsHealth: board.prefsHealth,
   }
 }
+
+/**
+ * 另一台機器回的 payload。
+ *
+ * 刻意寬鬆。mac-mini 上的 helm 是另一次 clone，版本會比這台舊或新，而
+ * 「因為對方少一個後來才加的欄位就整台從畫面上消失」是最難查的失效方式。
+ * zod 預設忽略多餘的欄位，所以新版多欄位不成問題；少欄位靠 `.catch()`。
+ *
+ * 界線畫在「這個欄位錯了還能不能相信這一列」：`id`、`lifecycle` 與
+ * `confidence` 決定畫面上那個點是什麼顏色、敢不敢說得肯定，錯了就沒有
+ * 一半可以採用，整份拒絕，那台標成 error。其餘給預設值。
+ */
+const SessionSchema = z.object({
+  id: z.string().min(1),
+  lifecycle: z.enum(['running', 'ended_clean', 'crashed']),
+  confidence: z.enum(['high', 'low']),
+  name: z.string().catch(''),
+  nativeStatus: z.enum(['busy', 'idle']).nullable().catch(null),
+  origin: z.enum(['interactive', 'programmatic', 'unknown']).catch('unknown'),
+  updatedAt: z.number().catch(0),
+  live: z.object({
+    toolName: z.string().catch(''),
+    summary: z.string().catch(''),
+    ts: z.number().catch(0),
+  }).nullable().catch(null),
+  taskStatus: z.enum(TASK_STATUSES).nullable().catch(null),
+})
+
+const ProjectSchema = z.object({
+  name: z.string().min(1),
+  sessions: z.array(SessionSchema),
+  pinned: z.boolean().catch(false),
+  lastActivityMs: z.number().catch(0),
+})
+
+export const FleetPayloadSchema = z.object({
+  host: z.string().min(1),
+  generatedAt: z.number(),
+  projects: z.array(ProjectSchema),
+  adapterFailures: z.array(z.string()).catch([]),
+  invalid: z.number().catch(0),
+  prefsHealth: z.enum(['ok', 'quarantined', 'unreadable']).catch('ok'),
+})

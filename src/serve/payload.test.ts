@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { toPayload } from './payload.ts'
+import type { z } from 'zod'
+import { toPayload, FleetPayloadSchema, type FleetPayload } from './payload.ts'
 import type { Board } from '../board.ts'
 import type { SessionState } from '../types.ts'
+import type { PrefsHealth } from '../projects/prefs.ts'
 
 function session(over: Partial<SessionState> = {}): SessionState {
   return {
@@ -145,4 +147,12 @@ test('不就地改動傳進來的 board', () => {
   const before = JSON.stringify(b)
   toPayload(b, 'H4', 0)
   assert.equal(JSON.stringify(b), before)
+})
+
+test('schema 與手寫的介面沒有走岔', () => {
+  // 兩個方向都要：schema 少一個欄位時第一行會失敗，`PrefsHealth` 多一個
+  // 值而 schema 沒跟上時第二行會失敗。
+  const fromSchema: FleetPayload = {} as z.infer<typeof FleetPayloadSchema>
+  const health: z.infer<typeof FleetPayloadSchema>['prefsHealth'] = {} as PrefsHealth
+  assert.ok(fromSchema !== undefined || health !== undefined)
 })
