@@ -461,3 +461,72 @@ test('機器名裡的 HTML 被跳脫', async () => {
   assert.equal(h.body.innerHTML.includes('<img'), false)
   assert.match(h.body.innerHTML, /&lt;img/)
 })
+
+/*
+ * 四種畫面必須彼此分得開。
+ *
+ * 「正在問」是這一輪還沒問到（`error` 是 null），與「問不到」（真的觀察到失敗）
+ * 是兩件事：規格 §3.3 說沒人看頁面時 helm 不去打擾別台，所以隔十分鐘再打開這
+ * 一頁，手上那份一定是舊的，而那台機器可能一路都好好的。下面四條各驗一種畫面
+ * 說了自己該說的話，而且沒有說到另外三種的話。
+ */
+
+/** 一台這一輪還沒問到的遠端機器，舊到已經超過放棄門檻。 */
+function silent(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return machine({
+    name: 'mac-mini',
+    self: false,
+    state: 'unreachable',
+    ageMs: 600_000,
+    lastOkAt: START - 600_000,
+    error: null,
+    payload: null,
+    ...over,
+  })
+}
+
+test('這一輪還沒問到時說的是正在重新問，不是問不到', async () => {
+  // 隔十分鐘再打開頁面：這次請求排了背景抓取，但立刻用手上那份舊的回應，
+  // 於是 state 是 unreachable 而 error 是 null。那台機器一路都是好的。
+  const h = boot(ok(fleet([machine(), silent()])))
+  await flush()
+  assert.match(h.body.innerHTML, /正在重新問/)
+  assert.equal(/確認那台機器醒著/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.equal(/沒有 session/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.match(h.els['age-1']?.textContent ?? '', /正在重新問・最後成功/)
+  assert.equal(/問不到/.test(h.els['age-1']?.textContent ?? ''), false)
+})
+
+test('真的觀察到失敗時才說問不到，並帶上原因', async () => {
+  const h = boot(ok(fleet([machine(), silent({ error: '超過 2000 ms 沒有回應' })])))
+  await flush()
+  assert.match(h.body.innerHTML, /確認那台機器醒著/)
+  assert.match(h.body.innerHTML, /2000 ms/)
+  assert.equal(/正在重新問/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.match(h.els['age-1']?.textContent ?? '', /問不到・最後成功/)
+})
+
+test('對方算不出來的畫面與上面兩種都不一樣', async () => {
+  const h = boot(ok(fleet([
+    machine(),
+    machine({ name: 'mac-mini', self: false, state: 'error', error: '回了 HTTP 500：磁碟壞了', payload: null }),
+  ])))
+  await flush()
+  assert.match(h.body.innerHTML, /磁碟壞了/)
+  assert.equal(/確認那台機器醒著/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.equal(/正在重新問/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.equal(h.els['age-1']?.textContent, '算不出來')
+})
+
+test('問得到但沒有 session 的畫面與另外三種都不一樣', async () => {
+  const h = boot(ok(fleet([
+    machine(),
+    machine({ name: 'mac-mini', self: false, ageMs: 1_000, payload: payload({ host: 'mac-mini', projects: [] }) }),
+  ])))
+  await flush()
+  assert.match(h.body.innerHTML, /沒有 session/)
+  assert.equal(/確認那台機器醒著/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.equal(/正在重新問/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.equal(/算不出來/.test(h.body.innerHTML), false, h.body.innerHTML)
+  assert.equal(h.els['age-1']?.textContent, '1 秒前')
+})

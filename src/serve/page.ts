@@ -90,9 +90,17 @@ function machineHtml(machine, i) {
       '</div></section>'
   }
   if (machine.state === 'unreachable') {
+    // error 是 null 的意思是「這一輪還沒問到」，不是「問不到」：沒人看頁面時
+    // helm 不主動去打擾別台（規格 §3.3），所以隔一陣子再打開這一頁，手上那份
+    // 一定是舊的，這次請求排了背景抓取但先用舊的回答。那台機器一路都是好的，
+    // 叫使用者去搖它是白跑一趟，而且下一次輪詢畫面就自己好了。真的失敗過的話
+    // 原因會在 error 裡（見 merge.ts 的 peerMachine）。
+    if (!machine.error) {
+      return head + '<div class="banner on">正在重新問這台機器，稍等幾秒它會自己更新。</div></section>'
+    }
     // 年齡與最後成功的時刻寫在標題的 age 上，這裡只說下一步。
     return head + '<div class="banner on">確認那台機器醒著、在 tailnet 上，而且 helm serve 在跑。' +
-      (machine.error ? '（' + esc(machine.error) + '）' : '') + '</div></section>'
+      '（' + esc(machine.error) + '）</div></section>'
   }
   return head + payloadHtml(machine.payload) + '</section>'
 }
@@ -152,7 +160,12 @@ function ageLabel(machine, extra) {
   if (machine.self) return ''
   if (machine.state === 'error') return '算不出來'
   if (machine.state === 'unreachable') {
-    return machine.lastOkAt === null ? '還沒問到' : '問不到・最後成功 ' + since(machine.ageMs + extra)
+    // 從沒成功過時兩種情況都說「還沒問到」，那是規格 §4.1 的最後一列：剛啟動
+    // 還沒抓第一輪，與那台從加進來就沒回應過，使用者要做的事都是再等一下。
+    if (machine.lastOkAt === null) return '還沒問到'
+    // 有 error 才是真的問不到。沒有的話這一輪只是還沒回來，說「問不到」會讓
+    // 一台一路都好的機器在畫面上被判死刑五秒。
+    return (machine.error ? '問不到・最後成功 ' : '正在重新問・最後成功 ') + since(machine.ageMs + extra)
   }
   return since(machine.ageMs + extra)
 }
