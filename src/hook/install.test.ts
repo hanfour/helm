@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { resolvePaths } from '../paths.ts'
 import { installHook, uninstallHook } from './install.ts'
 import { hasHelmHook } from './settings.ts'
+import { hasHelmCodexHook } from './codex-hooks.ts'
 import { fakePrefs, NO_PREFS } from './test-prefs.ts'
 import { tempDir } from '../temp-dir.ts'
 
@@ -944,6 +945,12 @@ test('job 沒載入時 uninstall 完全不提 bootout', () => {
 
 const CODEX_HOOKS = ['.codex', 'hooks.json']
 
+/** 備份目錄可能根本還沒被建立，那與「建立了但沒有 Codex 的備份」是同一個答案。 */
+function codexBackups(h: string, prefix = 'codex-hooks-'): string[] {
+  const dir = join(h, '.helm', 'backups')
+  return existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith(prefix)) : []
+}
+
 test('有裝 Codex 時寫進 ~/.codex/hooks.json', () => {
   const h = home()
   mkdirSync(join(h, '.codex'), { recursive: true })
@@ -1025,4 +1032,103 @@ test('uninstall 時 hooks.json 看不懂（形狀不對）不覆寫，改成警�
   assert.equal(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'), body, '看不懂的設定不能被寫回去')
   assert.match(report.warnings.join('\n'), /hooks\.json/)
   assert.match(report.warnings.join('\n'), /hooks 不是物件/)
+})
+
+test('install 時 hooks.json 形狀不對（JSON 合法）也不覆寫，改成警告', () => {
+  // 與上面「JSON 解析不了」那條對稱：這一條走的是 addHelmCodexHooks 的
+  // refused 分支，語法沒錯但 hooks 不是我們認得的形狀。兩條都要守，因為
+  // 它們在 install 裡是兩段不同的程式碼。
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const body = JSON.stringify({ hooks: 'not an object' }, null, 2)
+  writeFileSync(join(h, ...CODEX_HOOKS), body)
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  assert.equal(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'), body, '看不懂的設定不能被寫回去')
+  assert.match(report.warnings.join('\n'), /hooks 不是物件/)
+  assert.deepEqual(codexBackups(h), [], '沒有要改它就不必備份')
+})
+
+test('改 hooks.json 之前先備份，內容是安裝前的原始檔', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const mine = { $schema: 'https://x/schema.json', hooks: {} }
+  writeFileSync(join(h, ...CODEX_HOOKS), JSON.stringify(mine, null, 2))
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  const backups = codexBackups(h)
+  assert.equal(backups.length, 1)
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(h, '.helm', 'backups', backups[0] as string), 'utf8')),
+    mine,
+  )
+  assert.match(report.steps.join('\n'), /已備份安裝前的 Codex hook 設定/)
+})
+
+test('重複安裝不會再備份一次已經含 helm hook 的 hooks.json', () => {
+  // 與 settings.json 那一側同一個判準：第二份備份會是「已經裝了 helm」的
+  // 狀態，使用者還原最近一份會把 helm 一起還原回來。
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  writeFileSync(join(h, ...CODEX_HOOKS), JSON.stringify({ hooks: {} }, null, 2))
+  const paths = resolvePaths({ home: h })
+  installHook(paths, { ...DEPS, codexInstalled: true })
+  // 第二次的指令會不一樣（node 路徑換掉），所以它確實會改寫那個檔案，
+  // 只是不該再備份一次。
+  installHook(paths, {
+    ...DEPS, codexInstalled: true, now: () => 1786000001000, nodeBin: '/opt/node',
+  })
+  const backups = codexBackups(h)
+  assert.equal(backups.length, 1)
+  const body = readFileSync(join(h, '.helm', 'backups', backups[0] as string), 'utf8')
+  assert.ok(!body.includes('HELM_LIVE_MARKER'), '備份必須是安裝前的乾淨狀態')
+})
+
+test('hooks.json 本來就不存在時不備份，因為沒有東西可以還原', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  assert.deepEqual(codexBackups(h), [])
+})
+
+test('uninstall 拿掉 Codex hook 之前也會備份', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const paths = resolvePaths({ home: h })
+  installHook(paths, { ...DEPS, codexInstalled: true })
+  const report = uninstallHook(paths, { ...DEPS, codexInstalled: true })
+  const backups = codexBackups(h, 'codex-hooks-before-uninstall-')
+  assert.equal(backups.length, 1)
+  const restored = JSON.parse(readFileSync(join(h, '.helm', 'backups', backups[0] as string), 'utf8'))
+  assert.equal(hasHelmCodexHook(restored), true, '備份的是移除前那一份')
+  assert.match(report.steps.join('\n'), /已備份解除安裝前的 Codex hook 設定/)
+})
+
+test('install 寫進 hooks.json 時，頂層其他鍵一個都不會不見', () => {
+  // install 印給使用者看的是「（其餘設定未動）」，這條測試就是那句話的守門人。
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const mine = { $schema: 'https://x/schema.json', version: 2, hooks: {} }
+  writeFileSync(join(h, ...CODEX_HOOKS), JSON.stringify(mine, null, 2))
+  const paths = resolvePaths({ home: h })
+  installHook(paths, { ...DEPS, codexInstalled: true })
+  const after = JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'))
+  assert.equal(after.$schema, 'https://x/schema.json')
+  assert.equal(after.version, 2)
+  uninstallHook(paths, { ...DEPS, codexInstalled: true })
+  assert.deepEqual(JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8')), mine)
+})
+
+test('使用者有一個 helm 看不懂的事件時，install 與 uninstall 照樣做得完', () => {
+  // 形狀取自實測：Codex 的 prompt 型 hook。這裡守的是「一個 helm 不碰的鍵
+  // 不能讓使用者卡死在 install 被拒、uninstall 也被拒」。
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const mine = { hooks: { PostToolUse: [{ hooks: [{ type: 'prompt', prompt: 'hi' }] }] } }
+  writeFileSync(join(h, ...CODEX_HOOKS), JSON.stringify(mine, null, 2))
+  const paths = resolvePaths({ home: h })
+  const report = installHook(paths, { ...DEPS, codexInstalled: true })
+  assert.match(report.steps.join('\n'), /已把 hook 加進 .*hooks\.json/)
+  const after = JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'))
+  assert.equal(hasHelmCodexHook(after), true)
+  uninstallHook(paths, { ...DEPS, codexInstalled: true })
+  assert.deepEqual(JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8')), mine)
 })

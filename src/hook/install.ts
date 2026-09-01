@@ -234,6 +234,16 @@ function apply(
       steps.push(`${paths.codexHooksFile} 的 hook 已經是最新的，未改動`)
       return
     }
+    // 規格 §7 的三條規矩，第一條是先備份。與上面 claudeSettings 那一段完全
+    // 同一個判準：只有 helm 還沒碰過的那個狀態值得留，所以已經裝過就不再備份
+    // 一次，否則使用者還原「最近一份備份」會把 helm 一起還原回來。
+    if (existsSync(paths.codexHooksFile) && !hasHelmCodexHook(existing)) {
+      const stamp = new Date(deps.now()).toISOString().replace(/:/g, '-')
+      const backup = join(paths.backupsDir, `codex-hooks-${stamp}.${process.pid}.json`)
+      mkdirSync(paths.backupsDir, { recursive: true })
+      writeBackup(backup, readFileSync(paths.codexHooksFile, 'utf8'))
+      steps.push(`已備份安裝前的 Codex hook 設定到 ${backup}`)
+    }
     mkdirSync(dirname(paths.codexHooksFile), { recursive: true })
     writeJsonAtomic(paths.codexHooksFile, result.config)
     steps.push(`已把 hook 加進 ${paths.codexHooksFile}（其餘設定未動）`)
@@ -479,6 +489,13 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
       if (removed.kind === 'refused') {
         warnings.push(`${paths.codexHooksFile} 的 ${removed.reason}，未改動它。Codex 的 hook 可能還留著，請自行檢查。`)
       } else if (hasHelmCodexHook(existingCodex)) {
+        // 與 claudeSettings 那一段同一個理由：uninstall 是會刪東西的那一側，
+        // 所以它也要有一份備份。
+        const stamp = new Date(deps.now()).toISOString().replace(/:/g, '-')
+        const backup = join(paths.backupsDir, `codex-hooks-before-uninstall-${stamp}.${process.pid}.json`)
+        mkdirSync(paths.backupsDir, { recursive: true })
+        writeBackup(backup, readFileSync(paths.codexHooksFile, 'utf8'))
+        steps.push(`已備份解除安裝前的 Codex hook 設定到 ${backup}`)
         writeJsonAtomic(paths.codexHooksFile, removed.config)
         steps.push(`已從 ${paths.codexHooksFile} 移除 hook`)
       }
