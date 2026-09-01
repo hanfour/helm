@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInstall, runUninstall } from './install.ts'
 import { captureSync, scaffoldHome, SCRATCH } from './test-helpers.ts'
@@ -93,4 +93,15 @@ test('解除安裝的結尾不會叫人再去停用或再解除一次', () => {
   assert.doesNotMatch(r.out, /HELM_OFF/, r.out)
   assert.doesNotMatch(r.out, /helm uninstall/, r.out)
   assert.match(r.out, /解除安裝完成/)
+})
+
+test('uninstall 不刪機器清單', () => {
+  // 它跟 projects.json 一樣是使用者的資料。服務收掉之後機器清單沒有理由
+  // 跟著消失，而重新加回來要一台一台打字。
+  const home = scaffoldHome([])
+  mkdirSync(join(home, '.helm'), { recursive: true })
+  const file = join(home, '.helm', 'peers.json')
+  writeFileSync(file, '{"peers":[{"name":"mac-mini","address":"100.64.0.1"}]}', 'utf8')
+  captureSync(home, () => runUninstall([], FAKE))
+  assert.equal(existsSync(file), true)
 })

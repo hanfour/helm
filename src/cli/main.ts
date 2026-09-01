@@ -20,6 +20,8 @@ const USAGE = `helm — 本機 agent CLI 艦隊看板
   helm menu                           輸出 SwiftBar 格式（由選單列 plugin 呼叫）
   helm pr-refresh                     在背景更新 PR 狀態（由看板自己呼叫）
   helm serve                          起一個唯讀服務，讓手機看得到這台的 session
+  helm peer [add <位址>|remove <名字>]
+                                      管理要合併進看板的其他機器
   helm doctor                         檢查 hook、快取與資料來源是否正常
   helm help                           顯示本說明
 
@@ -57,6 +59,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return (await import('./install.ts')).runUninstall(rest)
     case 'serve':
       return (await import('./serve.ts')).runServe(rest)
+    case 'peer':
+      return (await import('./peer.ts')).runPeer(rest)
     case 'doctor':
       return (await import('./doctor.ts')).runDoctor(rest)
     case 'pin':

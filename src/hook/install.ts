@@ -690,7 +690,7 @@ function readJsonFile(file: string): unknown {
  * one, so restoring "the earliest backup" after a problem would hand the user
  * truncated JSON — and nothing in helm checks a backup's integrity.
  */
-function writeBackup(path: string, body: string): void {
+export function writeBackup(path: string, body: string): void {
   const temp = `${path}.${process.pid}.tmp`
   try {
     writeFileSync(temp, body, { encoding: 'utf8', mode: 0o600 })
