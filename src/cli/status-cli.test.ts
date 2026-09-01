@@ -121,3 +121,28 @@ test('沒有 HELM_FAKE_HOME 時，currentPrefs 不覆寫 codexInstalled', () => 
     else process.env['HELM_FAKE_HOME'] = previous
   }
 })
+
+test('HELM_FAKE_HOME 設定時，currentPrefs 給 codexHooksFile 與 codexMarkerSeen 安全預設', () => {
+  const previous = process.env['HELM_FAKE_HOME']
+  process.env['HELM_FAKE_HOME'] = '/fake/home'
+  try {
+    assert.equal(currentPrefs().codexHooksFile, null)
+    assert.equal(currentPrefs().codexMarkerSeen, false)
+  } finally {
+    if (previous === undefined) delete process.env['HELM_FAKE_HOME']
+    else process.env['HELM_FAKE_HOME'] = previous
+  }
+})
+
+test('沒有 HELM_FAKE_HOME 時，currentPrefs 不覆寫 codexHooksFile 與 codexMarkerSeen', () => {
+  const previous = process.env['HELM_FAKE_HOME']
+  delete process.env['HELM_FAKE_HOME']
+  try {
+    const prefs = currentPrefs()
+    assert.equal('codexHooksFile' in prefs, false, '正式路徑不該假裝有安全預設')
+    assert.equal('codexMarkerSeen' in prefs, false)
+  } finally {
+    if (previous === undefined) delete process.env['HELM_FAKE_HOME']
+    else process.env['HELM_FAKE_HOME'] = previous
+  }
+})

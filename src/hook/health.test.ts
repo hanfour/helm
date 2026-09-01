@@ -14,6 +14,7 @@ import type { SessionState } from '../types.ts'
 import { fakePrefs, NO_PREFS } from './test-prefs.ts'
 import { installHook } from './install.ts'
 import { tempDir } from '../temp-dir.ts'
+import { addHelmCodexHooks } from './codex-hooks.ts'
 
 const NOW = Date.UTC(2026, 7, 11, 12, 0, 0)
 const DAY = 86_400_000
@@ -96,6 +97,15 @@ const checksOf = (home: string, b = board(), extra: CheckDeps = {}) =>
 
 const find = (checks: readonly Check[], name: string) =>
   checks.find((c) => c.name.includes(name))
+
+/** 一份真的裝好了 helm hook 的 `~/.codex/hooks.json`，用產生它的函式做出來，
+ *  而不是手寫，避免假設定跟真正的形狀走樣。 */
+const CODEX_CMD = "exec '/bin/node' --no-warnings '/r.mjs' '/live' '/err.log' 'codex' # HELM_LIVE_MARKER"
+const HELM_CODEX_CONFIG = (() => {
+  const r = addHelmCodexHooks({}, CODEX_CMD)
+  if (r.kind === 'refused') throw new Error(`fixture 建構失敗：${r.reason}`)
+  return r.config
+})()
 
 test('hook 未安裝時檢查不通過，並告訴使用者怎麼裝', () => {
   const c = find(checksOf(home(), board()), 'hook')
@@ -704,4 +714,35 @@ test('runChecks 用注入的 serve 依賴，不去問這台機器', () => {
   })
   assert.equal(probed, true, '注入的 probe 沒被呼叫，表示 runChecks 走了真實路徑')
   assert.equal(checks.filter((c) => c.name.includes('serve')).every((c) => c.ok), true)
+})
+
+test('hooks.json 在而且看得到 Codex marker 時是綠的', () => {
+  const c = find(checksOf(home(), board(), {
+    codexHooksFile: HELM_CODEX_CONFIG,
+    codexMarkerSeen: true,
+  }), 'Codex hook')
+  assert.equal(c?.ok, true)
+})
+
+test('hooks.json 在但沒有任何 Codex marker 時是紅的，而且列出三種可能', () => {
+  const c = find(checksOf(home(), board(), {
+    codexHooksFile: HELM_CODEX_CONFIG,
+    codexMarkerSeen: false,
+  }), 'Codex hook')
+  assert.equal(c?.ok, false)
+  // 這一項的價值全在於它說得出下一步。裝在 Codex 不讀的位置、信任沒完成、
+  // 只用 codex exec，三種情況在檔案層面完全看不出差別。
+  assert.match(c?.detail ?? '', /Codex session/)
+})
+
+test('hooks.json 不在時說沒裝，下一步是 helm install', () => {
+  const c = find(checksOf(home(), board(), { codexHooksFile: {}, codexMarkerSeen: false }), 'Codex hook')
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /helm install/)
+})
+
+test('沒裝 Codex 的機器上不報紅，那不是故障', () => {
+  const c = find(checksOf(home(), board(), { codexHooksFile: null, codexMarkerSeen: false }), 'Codex hook')
+  assert.equal(c?.ok, true)
+  assert.match(c?.detail ?? '', /沒有偵測到 Codex/)
 })

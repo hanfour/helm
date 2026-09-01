@@ -8,6 +8,7 @@ import type { HelmPaths } from '../paths.ts'
 import { quarantinePath } from '../projects/prefs.ts'
 import { readLiveMarker } from '../reconcile/live.ts'
 import { hasHelmHook, helmHookCommand } from './settings.ts'
+import { hasHelmCodexHook } from './codex-hooks.ts'
 import { HOOK_MARKER } from './snippet.ts'
 import { referencedPaths } from './referenced.ts'
 import { appInstalled } from './app-present.ts'
@@ -62,6 +63,13 @@ export interface CheckDeps {
   serveAgentLoaded?: boolean
   serveProbe?: (address: string, port: number) => ProbeResult
   serveBind?: () => BindResult
+  /**
+   * `~/.codex/hooks.json` 的內容，`null` 表示這台沒有 Codex。注入的理由與
+   * `*Installed` 相同：讀真實家目錄會讓這條檢查隨機器狀態時綠時紅。
+   */
+  codexHooksFile?: unknown
+  /** ~/.helm/live 裡有沒有任何一個 adapter 是 codex 的 marker。 */
+  codexMarkerSeen?: boolean
 }
 
 /**
@@ -130,6 +138,11 @@ export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}):
       probe: deps.serveProbe ?? probeServe,
       bind: deps.serveBind ?? (() => resolveBindAddress()),
     }),
+    codexHook(
+      // 同樣的理由：注入的 `null` 表示「沒裝 Codex」，`??` 會讓它落回真實讀取。
+      'codexHooksFile' in deps ? deps.codexHooksFile : readCodexHooks(paths),
+      deps.codexMarkerSeen ?? anyCodexMarker(paths),
+    ),
   ]
 }
 
@@ -196,6 +209,64 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
   }
 
   return [agent, reachable, addrCheck, info]
+}
+
+/**
+ * Codex 的 hook 有沒有在運作。
+ *
+ * 判準是「有沒有 marker」而不是「檔案在不在」，因為那兩件事會分開：裝在
+ * Codex 不讀的位置、信任流程沒走完、使用者只用 `codex exec`（實測不執行
+ * hook，規格 §2.4），這三種在檔案層面完全看不出差別，而它們的後果都是
+ * 「helm 對 Codex 的判定悄悄退回低信心」。
+ */
+function codexHook(config: unknown, markerSeen: boolean): Check {
+  const name = 'Codex hook'
+  if (config === null) {
+    return { name, ok: true, detail: '沒有偵測到 Codex，這一項不適用' }
+  }
+  if (!hasHelmCodexHook(config)) {
+    return {
+      name,
+      ok: false,
+      detail: '沒有安裝。跑 helm install 之後，Codex 的判定才會從低信心變成高信心。',
+    }
+  }
+  if (!markerSeen) {
+    return {
+      name,
+      ok: false,
+      detail: '已安裝，但沒有任何 Codex session 回報過。開一個 Codex session 做一件事，再跑一次 doctor。'
+        + '仍然沒有的話，可能是 Codex 沒讀到那份設定、信任流程還沒完成、或你用的是 codex exec（那個模式不執行 hook）。',
+    }
+  }
+  return { name, ok: true, detail: 'Codex session 有回報' }
+}
+
+/** 讀不到就回 null，那與「沒裝 Codex」在這一項的處理上是同一件事。 */
+function readCodexHooks(paths: HelmPaths): unknown {
+  if (!existsSync(paths.codexHome)) return null
+  try {
+    return JSON.parse(readFileSync(paths.codexHooksFile, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+/** ~/.helm/live 裡有沒有任何一個 Codex 寫的 marker。 */
+function anyCodexMarker(paths: HelmPaths): boolean {
+  try {
+    return readdirSync(paths.helmLive)
+      .filter((f) => f.endsWith('.json'))
+      .some((f) => {
+        try {
+          return JSON.parse(readFileSync(join(paths.helmLive, f), 'utf8'))?.adapter === 'codex'
+        } catch {
+          return false
+        }
+      })
+  } catch {
+    return false
+  }
 }
 
 /**

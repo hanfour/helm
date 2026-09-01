@@ -150,6 +150,8 @@ export function currentPrefs(): {
   serveBind?: () => BindResult
   hasTailnetAddress?: boolean
   codexInstalled?: boolean
+  codexHooksFile?: unknown
+  codexMarkerSeen?: boolean
 } {
   if (process.env['HELM_FAKE_HOME'] === undefined) {
     return { swiftbar: defaultSwiftBarDeps(), ubersicht: defaultUbersichtDeps() }
@@ -185,6 +187,13 @@ export function currentPrefs(): {
     // 記得同步更新，端對端測試也不會因為 fixture 湊巧帶了一個 .codex
     // 目錄而跑出不是測試明確設定的結果。
     codexInstalled: false,
+    // 同樣的理由用在 codexHooksFile 與 codexMarkerSeen：兩個預設探測函式
+    // （readCodexHooks、anyCodexMarker）也都是走 currentPaths() 推導出來的
+    // 路徑，本來就被 fake home 隔開，這裡給安全預設純粹是為了跟其餘欄位
+    // 一致，並避免端對端測試因為 fixture 湊巧留下 Codex 的檔案而跑出不是
+    // 測試明確設定的結果。
+    codexHooksFile: null,
+    codexMarkerSeen: false,
   }
 }
 
