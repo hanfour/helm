@@ -84,6 +84,9 @@ export async function runServe(
     // 綁到隨機 port，而那與另一台機器聽在哪無關。
     fetch: overrides.peerFetch ?? ((address) => fetchPeer(address, HELM_SERVE_PORT)),
     now: () => Date.now(),
+    // 快取自己壞掉時要看得見。這個行程在 LaunchAgent 底下常駐，stderr 進的是
+    // launchd 的 log，那是唯一還查得到的地方。
+    reportError: (line) => { writeErr(line) },
   })
 
   const fleet = (): MergedPayload => {

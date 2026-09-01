@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPeerCache } from './peer-cache.ts'
-import { POLL_MS } from './config.ts'
+import { POLL_MS, STALE_MS } from './config.ts'
 import type { PeerFetchResult } from './fetch-peer.ts'
 import type { FleetPayload } from './payload.ts'
 
@@ -49,6 +49,10 @@ test('第一次就會去抓，抓到的放進快取', async () => {
 })
 
 test('還沒到下一輪就不重抓', async () => {
+  // `triedAt` 改成發出請求時就記之後，這條測的仍然是同一件事：門檻是「距離
+  // 上一次嘗試不到一個輪詢週期」。差別只在那個時刻現在是發出的時刻。這裡
+  // 的 stub 是同步回覆（往返 0），兩種記法在這條上得出的數字一樣；真正分得
+  // 出來的是下面那條連續五輪、往返 50 ms 的測試。
   const f = stub([{ kind: 'ok', payload: PAYLOAD }])
   let clock = 1_000
   const cache = createPeerCache({ fetch: f.fetch, now: () => clock })
@@ -134,6 +138,74 @@ test('從清單移除的機器不再留在快取裡', async () => {
   await cache.settled()
   cache.refreshIfStale([], 2_000)
   assert.deepEqual(cache.snapshot('100.64.0.1'), { ok: null, last: null, triedAt: 0 })
+})
+
+test('連續五輪、每輪往返 50 ms，年齡不會爬進警告區', async () => {
+  // 回來才記 `triedAt` 的話，那個時刻比實際嘗試晚一個往返，而門檻剛好是頁面
+  // 的輪詢間隔，於是每隔一次輪詢就被判定成「才剛抓過」而跳過。一台每次都答
+  // 得出來的機器因此每 10 秒才刷新一次，年齡爬到 15 秒，約有一半的時間被標成
+  // 警告色，而規格 §4.1 說 10 秒以內應該算正常。
+  const RTT = 50
+  const START = 1_000
+  let clock = START
+  const cache = createPeerCache({
+    fetch: () => {
+      const sentAt = clock
+      return Promise.resolve().then((): PeerFetchResult => {
+        clock = Math.max(clock, sentAt + RTT)
+        return { kind: 'ok', payload: PAYLOAD }
+      })
+    },
+    now: () => clock,
+  })
+
+  let worst = 0
+  for (let round = 0; round < 5; round += 1) {
+    const at = START + round * POLL_MS
+    clock = at
+    cache.refreshIfStale(ONE, at)
+    // 頁面就是這樣用的：排了背景抓取之後，立刻拿手上這份回應這次請求。
+    const ok = cache.snapshot('100.64.0.1').ok
+    if (ok !== null) {
+      // 使用者看到的年齡是伺服器算的這一個，加上頁面自己走掉的時間：
+      // `paintAges` 每秒加一次，到下一次輪詢為止最多加滿一個輪詢週期。
+      worst = Math.max(worst, at - ok.at + POLL_MS)
+    }
+    await cache.settled()
+  }
+  assert.ok(worst <= STALE_MS, `年齡爬到 ${worst} ms，超過 ${STALE_MS} ms 就被標成警告色`)
+})
+
+test('多輪抓取之後追蹤結構不會一直長大', async () => {
+  // `helm serve` 在 LaunchAgent 底下 24 小時常駐，而清空那個結構的
+  // `settled()` 只有測試會呼叫。每 5 秒漏一個 promise，一天就是一萬七千個。
+  const f = stub([{ kind: 'ok', payload: PAYLOAD }])
+  let clock = 1_000
+  const cache = createPeerCache({ fetch: f.fetch, now: () => clock })
+  for (let round = 0; round < 20; round += 1) {
+    clock = 1_000 + round * POLL_MS
+    cache.refreshIfStale(ONE, clock)
+    assert.equal(cache.pendingCount(), 1, '抓取進行中時它應該數得到，否則這條測試是空的')
+    await cache.settled()
+    assert.equal(cache.pendingCount(), 0, `第 ${round + 1} 輪之後還留著沒清掉的抓取`)
+  }
+  assert.equal(f.calls(), 20)
+})
+
+test('記錄結果那一步自己壞掉時說出來，不是變成沒人接的 rejection', async () => {
+  // `deps.now()` 在這裡代表記錄那一步：它丟例外時，那條 promise 沒有人接就會
+  // 變成 unhandled rejection，而在常駐行程裡那足以讓整個 helm serve 被結束掉。
+  const lines: string[] = []
+  const cache = createPeerCache({
+    fetch: () => Promise.resolve({ kind: 'ok', payload: PAYLOAD }),
+    now: () => { throw new Error('時鐘壞了') },
+    reportError: (line) => { lines.push(line) },
+  })
+  cache.refreshIfStale(ONE, 1_000)
+  await cache.settled()
+  assert.match(lines.join(''), /時鐘壞了/)
+  assert.match(lines.join(''), /100\.64\.0\.1/)
+  assert.equal(cache.pendingCount(), 0)
 })
 
 test('時鐘倒退不會把機器卡在永不重抓', async () => {

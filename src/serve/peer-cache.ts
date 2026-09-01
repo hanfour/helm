@@ -13,7 +13,13 @@ import type { PeerEntry } from './peers.ts'
 export interface PeerSnapshot {
   ok: { payload: FleetPayload; at: number } | null
   last: PeerFetchResult | null
-  /** 最後一次嘗試的時刻，不管成功失敗。0 表示從沒抓過。 */
+  /**
+   * 最後一次「發出」請求的時刻，不管後來成功還是失敗。0 表示從沒抓過。
+   *
+   * 記的是發出的時刻不是回來的時刻：回來才記的話它比實際嘗試晚一個往返，
+   * 而刷新門檻剛好是頁面的輪詢間隔，於是每隔一次輪詢就會被判定成「才剛抓過」
+   * 而跳過，實際刷新週期變成 10 秒。
+   */
   triedAt: number
 }
 
@@ -23,11 +29,26 @@ export interface PeerCache {
   refreshIfStale(peers: readonly PeerEntry[], now: number): void
   /** 等目前所有背景抓取結束。只有測試需要這個。 */
   settled(): Promise<void>
+  /**
+   * 還沒落地的背景抓取有幾個。只有測試需要這個。
+   *
+   * 存在的理由是它守著一件在生產環境才會發生的事：`helm serve` 是 24 小時
+   * 常駐的行程，追蹤結構若只增不減，每 5 秒就漏掉一個 promise。
+   */
+  pendingCount(): number
 }
 
 export interface PeerCacheDeps {
   fetch: (address: string) => Promise<PeerFetchResult>
   now: () => number
+  /**
+   * 內部錯誤往哪裡說，預設寫 stderr。
+   *
+   * 這裡說的不是「那台機器抓不到」（那是結果，記在 snapshot 裡），而是記錄
+   * 結果這一步本身壞了。沒有人接的話它會變成一個 unhandled rejection，而在
+   * 常駐行程裡那足以讓整個 `helm serve` 被 Node 結束掉。
+   */
+  reportError?: (line: string) => void
 }
 
 const EMPTY: PeerSnapshot = { ok: null, last: null, triedAt: 0 }
@@ -45,7 +66,17 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
   // 進行中的請求。這是併發旗標不是資料，所以就地增刪。少了它的話，一台
   // 睡著的機器要等滿 2 秒逾時，那期間每次頁面輪詢都會再排一個請求上去。
   const inFlight = new Set<string>()
-  let pending: Promise<unknown>[] = []
+  // 還沒落地的背景抓取，每一個在自己結束時把自己移除。用只增不減的陣列
+  // 追蹤的話，清空它的唯一路徑（`settled()`）只有測試會走，而這個行程在
+  // LaunchAgent 底下一跑就是好幾天。
+  const pending = new Set<Promise<void>>()
+  const report = deps.reportError ?? ((line: string) => { process.stderr.write(line) })
+
+  /** 記下發出請求的時刻。內容原封不動：這一輪的結果還沒回來。 */
+  function mark(address: string, at: number): void {
+    const prev = table.get(address) ?? EMPTY
+    table = new Map(table).set(address, { ok: prev.ok, last: prev.last, triedAt: at })
+  }
 
   function record(address: string, result: PeerFetchResult, at: number): void {
     const prev = table.get(address)
@@ -53,8 +84,36 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
       // 失敗時留著上一次成功的內容。
       ok: result.kind === 'ok' ? { payload: result.payload, at } : (prev?.ok ?? null),
       last: result,
-      triedAt: at,
+      // `triedAt` 是發出請求時 `mark` 寫下的，不能用完成的時刻蓋掉它。
+      triedAt: prev?.triedAt ?? at,
     })
+  }
+
+  async function attempt(address: string): Promise<void> {
+    let result: PeerFetchResult
+    try {
+      result = await deps.fetch(address)
+    } catch (err) {
+      // `fetchPeer` 自己會把錯誤轉成結果，走到這裡表示它本身壞了。
+      // 靜靜吞掉會讓那台機器永遠停在「還沒問到」而沒有原因可說。
+      result = { kind: 'unreachable', reason: `抓取失敗：${messageOf(err)}` }
+    }
+    record(address, result, deps.now())
+  }
+
+  function start(address: string, at: number): void {
+    inFlight.add(address)
+    // 發出請求的當下就記。`inFlight` 已經在擋重複請求，所以早記不會讓請求堆疊。
+    mark(address, at)
+    const done = attempt(address)
+      .catch((err: unknown) => {
+        // `attempt` 已經把抓取本身的失敗轉成結果了，走到這裡表示記錄那一步壞了。
+        report(`helm serve 記不下 ${address} 的抓取結果：${messageOf(err)}\n`)
+      })
+      .finally(() => { inFlight.delete(address) })
+    pending.add(done)
+    // 結束時把自己移出追蹤。上面已經接住錯誤，這條鏈不會再 reject。
+    void done.then(() => { pending.delete(done) })
   }
 
   return {
@@ -79,31 +138,22 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
         // 才剛抓過。`remote/cache.ts` 的 `shouldRefresh` 是同一個處理。
         if (snap !== undefined && Math.abs(now - snap.triedAt) < POLL_MS) continue
 
-        inFlight.add(peer.address)
-        const address = peer.address
-        pending.push(
-          deps.fetch(address)
-            .then(
-              (result) => { record(address, result, deps.now()) },
-              (err: unknown) => {
-                // `fetchPeer` 自己會把錯誤轉成結果，走到這裡表示它本身壞了。
-                // 靜靜吞掉會讓那台機器永遠停在「還沒問到」而沒有原因可說。
-                const reason = err instanceof Error ? err.message : String(err)
-                record(address, { kind: 'unreachable', reason: `抓取失敗：${reason}` }, deps.now())
-              },
-            )
-            .finally(() => { inFlight.delete(address) }),
-        )
+        start(peer.address, now)
       }
     },
 
     async settled() {
-      // 一輪等待期間可能又排進新的，所以要清到真的空為止。
-      while (pending.length > 0) {
-        const batch = pending
-        pending = []
-        await Promise.allSettled(batch)
-      }
+      // 一輪等待期間可能又排進新的，所以要等到真的空為止。每個 promise 的
+      // 移除是在 `start` 裡先掛上的，所以 `allSettled` 回來時它們已經不在了。
+      while (pending.size > 0) await Promise.allSettled([...pending])
+    },
+
+    pendingCount() {
+      return pending.size
     },
   }
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
 }
