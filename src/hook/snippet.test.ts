@@ -244,6 +244,29 @@ test('buildHookCommand 產出單行、帶識別字、且路徑經過跳脫', () 
   assert.ok(cmd.includes(recorderPath()))
 })
 
+test('預設不帶 adapter 時產生的指令以 claude-code 結尾', () => {
+  const cmd = buildHookCommand('/live', '/err.log', '/rec.mjs', '/bin/node')
+  assert.match(cmd, /'claude-code' # HELM_LIVE_MARKER$/)
+})
+
+test('指定 codex 時 adapter 參數傳得下去', () => {
+  const cmd = buildHookCommand('/live', '/err.log', '/rec.mjs', '/bin/node', 'codex')
+  assert.match(cmd, /'codex' # HELM_LIVE_MARKER$/)
+})
+
+test('adapter 參數真的經過殼層送到 record.mjs，只看字串形狀看不出 shellQuote 是否做對', () => {
+  const live = tempDir('helm-hook-')
+  const log = join(live, 'errors.log')
+  execFileSync('sh', ['-c', buildHookCommand(live, log, undefined, undefined, 'codex')], {
+    input: bash('npm test'),
+    stdio: ['pipe', 'ignore', 'ignore'],
+  })
+  const [file] = readdirSync(live).filter((f) => f.endsWith('.json'))
+  assert.ok(file, '應該要寫出一個 marker 檔案')
+  const written = JSON.parse(readFileSync(join(live, file), 'utf8')) as { adapter: string }
+  assert.equal(written.adapter, 'codex')
+})
+
 test('路徑含 $ 或引號時仍能正確執行', () => {
   const live = mkdirSync(join(tempDir('helm-hook-'), 'we$ird "dir'), {
     recursive: true,
