@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolvePaths, type HelmPaths } from '../paths.ts'
-import { isTailnetIPv4 } from '../serve/bind.ts'
+import { isTailnetIPv4, resolveBindAddress, type BindResult } from '../serve/bind.ts'
 import { HELM_SERVE_PORT } from '../serve/config.ts'
 import { fetchPeer, type PeerFetchResult } from '../serve/fetch-peer.ts'
 import { readPeers, writePeers, type PeerEntry } from '../serve/peers.ts'
@@ -13,11 +13,14 @@ export interface PeerOverrides {
   writeErr: (s: string) => void
   /** 注入讓測試不碰網路。 */
   probe: (address: string) => Promise<PeerFetchResult>
+  /** 注入讓測試不碰這台機器真的網路介面。 */
+  bind: () => BindResult
   now: () => Date
 }
 
 type Probe = (address: string) => Promise<PeerFetchResult>
 type Write = (s: string) => void
+type Bind = () => BindResult
 
 export async function runPeer(
   argv: readonly string[],
@@ -27,11 +30,12 @@ export async function runPeer(
   const writeErr = overrides.writeErr ?? ((s: string) => { process.stderr.write(s) })
   const paths = resolvePaths(overrides.home === undefined ? {} : { home: overrides.home })
   const probe = overrides.probe ?? ((address: string) => fetchPeer(address, HELM_SERVE_PORT))
+  const bind = overrides.bind ?? ((): BindResult => resolveBindAddress())
   const now = overrides.now ?? ((): Date => new Date())
 
   const [sub = 'list', ...rest] = argv
   if (sub === 'list') return await list(paths, probe, write, writeErr)
-  if (sub === 'add') return await add(rest, paths, probe, write, writeErr, now)
+  if (sub === 'add') return await add(rest, paths, probe, bind, write, writeErr, now)
   if (sub === 'remove') return remove(rest, paths, write, writeErr, now)
   writeErr(`helm peer 不認得「${sub}」。\n${USAGE}`)
   return 2
@@ -76,6 +80,7 @@ async function add(
   argv: readonly string[],
   paths: HelmPaths,
   probe: Probe,
+  bind: Bind,
   write: Write,
   writeErr: Write,
   now: () => Date,
@@ -93,6 +98,13 @@ async function add(
     return 2
   }
 
+  if (selfAddress(bind) === parsed.address) {
+    writeErr(`${parsed.address} 就是這台機器自己的位址。\n`)
+    writeErr('加自己會讓同一台機器在頁面上出現兩次，而且 helm 為了畫這一頁會去問它自己。\n')
+    writeErr('下一步：在另一台機器上跑 tailscale ip -4，用它印出來的那個位址。\n')
+    return 2
+  }
+
   const read = readPeers(paths.peersFile)
   if (read.kind === 'invalid') {
     // 看不懂的設定絕不覆寫。這次寫下去會把使用者手上那份整份換掉。
@@ -104,9 +116,17 @@ async function add(
   let name = parsed.name
   if (name === null) {
     const result = await probe(parsed.address)
-    if (result.kind !== 'ok') {
+    if (result.kind === 'unreachable') {
       writeErr(`問不到 ${parsed.address}：${result.reason}\n`)
       writeErr(`下一步：確認那台機器醒著、helm serve 在跑。那台現在關著的話，用 helm peer add ${parsed.address} --name <你要叫它什麼> 直接加。\n`)
+      return 1
+    }
+    if (result.kind === 'error') {
+      // 對方有回應，那台醒著、helm 也在跑，只是這條路徑上答不出一份能用的
+      // payload。叫使用者去搖機器是白跑一趟，而整輪其他地方（merge、page、
+      // doctor）都把這兩種分開了。
+      writeErr(`${parsed.address} 有回應，但它給不出一份能用的狀態：${result.reason}\n`)
+      writeErr(`下一步：那台機器醒著、helm serve 也在跑，要看的是它那邊的錯誤，在那台上跑 helm doctor。名字自己取也可以直接加：helm peer add ${parsed.address} --name <你要叫它什麼>。\n`)
       return 1
     }
     name = result.payload.host
@@ -121,6 +141,14 @@ async function add(
   }
 
   const existing = read.peers.find((p) => p.address === parsed.address)
+  if (existing !== undefined && existing.name === name) {
+    // 什麼都沒變就不要動設定檔：寫下去會多留一份備份，而「名字從 X 改成 X」
+    // 是一句在描述沒發生過的事的話。
+    write(`這台已經在清單裡，名字也還是「${name}」，沒有改動。\n`)
+    write(countLine(read.peers.length))
+    return 0
+  }
+
   const entry: PeerEntry = { name, address: parsed.address }
   const next = existing === undefined
     ? [...read.peers, entry]
@@ -131,8 +159,24 @@ async function add(
   write(existing === undefined
     ? `加好了：${name} ${parsed.address}\n`
     : `這台已經在清單裡，名字從「${existing.name}」改成「${name}」。\n`)
-  write(`目前有 ${next.length} 台。記得在那台機器上也跑一次 helm peer add，兩邊都加了才是兩邊都看得到。\n`)
+  write(countLine(next.length))
   return 0
+}
+
+function countLine(count: number): string {
+  return `目前有 ${count} 台。記得在那台機器上也跑一次 helm peer add，兩邊都加了才是兩邊都看得到。\n`
+}
+
+/**
+ * 這台機器自己的 tailnet 位址，拿不到時是 null。
+ *
+ * 拿不到就跳過那個檢查而不是讓整個指令失敗：這台還沒連上 tailnet 時
+ * `helm peer add` 仍然該加得成（設定檔與能不能綁位址是兩件事），而這個檢查
+ * 擋的是一個一眼看得出來的錯，不是安全邊界。
+ */
+function selfAddress(bind: Bind): string | null {
+  const bound = bind()
+  return bound.kind === 'ok' ? bound.address : null
 }
 
 function remove(
