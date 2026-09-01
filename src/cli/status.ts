@@ -70,7 +70,8 @@ export function collectStatus(
         windowDays: ACTIVITY_WINDOW_DAYS,
         nowMs,
         alwaysInclude,
-      }, defaultCodexDeps(join(paths.helmHome, 'codex-meta.json'))),
+        liveDir: paths.helmLive,
+      }, defaultCodexDeps(join(paths.helmHome, 'codex-meta.json'), paths.helmLive)),
     },
   ])
 

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { discoverCodex, type CodexDeps } from './discover.ts'
 import type { RolloutFile } from './scan.ts'
 import type { RolloutMeta } from './meta.ts'
+import { CODEX_ABANDON_MS } from '../../reconcile/lifecycle.ts'
+import type { LiveMarker } from '../../types.ts'
 
 const NOW = Date.UTC(2026, 7, 12, 12, 0, 0)
 const SID = '019f40fa-de00-7f01-9f17-23f4771535c1'
@@ -30,13 +32,16 @@ function deps(over: Partial<CodexDeps> = {}): CodexDeps {
     liveCwds: () => new Set<string>(),
     // 預設 unknown＝退回計時器，所以既有斷言的意思不變。
     ending: () => 'unknown',
+    // 預設沒有 marker，所以既有斷言（改動之前寫的那些）的意思不變：
+    // 兩層判定退回純推論那一層。
+    readLive: () => null,
     flush: () => {},
     ...over,
   }
 }
 
 const run = (d: Partial<CodexDeps> = {}) =>
-  discoverCodex({ sessionsDir: '/s', cacheFile: '/c', windowDays: 14, nowMs: NOW }, deps(d))
+  discoverCodex({ sessionsDir: '/s', cacheFile: '/c', windowDays: 14, nowMs: NOW, liveDir: '/live' }, deps(d))
 
 test('一個 rollout 變成一個 session', () => {
   const { sessions } = run()
@@ -198,7 +203,7 @@ test('釘選的專案不受窗口約束（規格 §7）—— Codex 這邊之前
   // Claude Code 那半邊。使用者釘選的 Codex 專案超過 14 天沒動就默默消失。
   const old = file({ rolloutId: 'r1', mtimeMs: NOW - 90 * 86_400_000 })
   const { sessions } = discoverCodex(
-    { sessionsDir: '/s', cacheFile: '/c', windowDays: 14, nowMs: NOW, alwaysInclude: ['/p/a'] },
+    { sessionsDir: '/s', cacheFile: '/c', windowDays: 14, nowMs: NOW, liveDir: '/live', alwaysInclude: ['/p/a'] },
     deps({ scan: (dir, sinceMs) => { asked.sinceMs = sinceMs; return { files: [old], unreadable: [] } } }),
   )
   assert.equal(sessions.length, 1, '釘選的要留下')
@@ -279,4 +284,75 @@ test('互動式的 session 停在半途照樣是中斷', () => {
     ending: () => 'midflight',
   })
   assert.equal(sessions[0]?.lifecycle, 'crashed')
+})
+
+/** 造一個 marker，欄位比照 Task 2 之後的 LiveMarker。 */
+function marker(over: Partial<LiveMarker> = {}): LiveMarker {
+  return {
+    sessionId: SID, ts: 0, toolName: '', summary: '',
+    adapter: 'codex', kind: 'running', transcriptPath: '', lastMessage: '',
+    degraded: false, ...over,
+  }
+}
+
+test('有 running 的 marker 時是高信心的執行中，而且 nativeStatus 是 busy', () => {
+  const { sessions } = run({
+    readLive: () => marker({ kind: 'running', toolName: 'Bash', summary: 'npm test', ts: NOW - 1_000 }),
+  })
+  const s = sessions[0]
+  assert.equal(s?.lifecycle, 'running')
+  assert.equal(s?.lifecycleConfidence, 'high')
+  assert.equal(s?.nativeStatus, 'busy')
+  assert.equal(s?.live?.summary, 'npm test')
+})
+
+test('有 stopped 的 marker 時仍然是執行中，但 nativeStatus 是 idle', () => {
+  // Codex 的 Stop 是一個 turn 結束不是 session 結束（規格 §2.8）：那個
+  // session 還開著，只是在等使用者。
+  const { sessions } = run({
+    readLive: () => marker({ kind: 'stopped', lastMessage: '做完了', ts: NOW - 1_000 }),
+  })
+  const s = sessions[0]
+  assert.equal(s?.lifecycle, 'running')
+  assert.equal(s?.lifecycleConfidence, 'high')
+  assert.equal(s?.nativeStatus, 'idle')
+})
+
+test('stopped 的 marker 填得出 idleSince，那是 done 狀態的依據', () => {
+  const stoppedAt = NOW - 5_000
+  const { sessions } = run({ readLive: () => marker({ kind: 'stopped', ts: stoppedAt }) })
+  assert.equal(sessions[0]?.idleSince, stoppedAt)
+})
+
+test('running 的 marker 不填 idleSince，它還沒閒下來', () => {
+  const { sessions } = run({ readLive: () => marker({ kind: 'running', ts: NOW - 1_000 }) })
+  assert.equal(sessions[0]?.idleSince, null)
+})
+
+test('marker 太舊時不採信，退回原本的推論', () => {
+  // SessionEnd 不觸發（規格 §2.8），所以一個被 kill 掉的 session 會留下
+  // 一個永遠不再更新的 running marker。超過窗口就不能再拿它當證據。
+  const { sessions } = run({ readLive: () => marker({ kind: 'running', ts: NOW - CODEX_ABANDON_MS - 1 }) })
+  assert.equal(sessions[0]?.lifecycleConfidence, 'low')
+})
+
+test('degraded 的 marker 不採信，退回原本的推論', () => {
+  const { sessions } = run({ readLive: () => marker({ degraded: true, ts: NOW - 1_000 }) })
+  assert.equal(sessions[0]?.lifecycleConfidence, 'low')
+})
+
+test('別家寫的 marker 不採信', () => {
+  // session id 空間不會撞，但這是免費的防線：一個 adapter 欄位對不上的
+  // marker 表示某個假設壞了，那時候閉嘴比猜測好。
+  const { sessions } = run({ readLive: () => marker({ adapter: 'claude-code', ts: NOW - 1_000 }) })
+  assert.equal(sessions[0]?.lifecycleConfidence, 'low')
+})
+
+test('沒有 marker 時每一個欄位都與這次改動之前相同', () => {
+  const { sessions } = run({ readLive: () => null })
+  const s = sessions[0]
+  assert.equal(s?.live, null)
+  assert.equal(s?.nativeStatus, null)
+  assert.equal(s?.idleSince, null)
+  assert.equal(s?.lifecycleConfidence, 'low')
 })
