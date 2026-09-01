@@ -16,7 +16,16 @@ export interface MergedMachine {
   name: string
   self: boolean
   state: MachineState
-  /** 這份資料多舊。本機一律 0，`state` 不是 `ok` 時沒有意義。 */
+  /**
+   * 這份資料多舊，每一種 `state` 底下都有意義，頁面三種都用得到：
+   *
+   * - `ok`：手上這份內容是多久以前抓到的，超過門檻就標成警告色
+   * - `unreachable`：距離最後一次成功多久，頁面的「最後成功 N 前」就是它。
+   *   從沒成功過（`lastOkAt` 是 null）時才是 0
+   * - `error`：0。那台有回應，說的是它現在算不出來，沒有一份舊資料在被計時
+   *
+   * 本機一律 0：每次請求即時算。
+   */
   ageMs: number
   /** 最後一次成功的時刻。從沒成功過是 null。 */
   lastOkAt: number | null
