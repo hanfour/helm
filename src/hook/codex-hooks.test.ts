@@ -99,19 +99,45 @@ test('移除之後回到原樣，使用者的東西一個不少', () => {
   assert.equal(added.kind, 'updated')
   if (added.kind !== 'updated') return
   const removed = removeHelmCodexHooks(added.config)
-  assert.deepEqual(removed, mine)
+  assert.equal(removed.kind, 'ok')
+  if (removed.kind !== 'ok') return
+  assert.deepEqual(removed.config, mine)
 })
 
 test('移除一個沒裝過的設定不會壞，也不會憑空生出欄位', () => {
   const mine = { hooks: { PostToolUse: [{ matcher: 'x', hooks: [{ type: 'command', command: 'y' }] }] } }
-  assert.deepEqual(removeHelmCodexHooks(mine), mine)
+  const removed = removeHelmCodexHooks(mine)
+  assert.equal(removed.kind, 'ok')
+  if (removed.kind !== 'ok') return
+  assert.deepEqual(removed.config, mine)
 })
 
 test('移除後空掉的事件鍵要一起收掉，不留空陣列', () => {
   const added = addHelmCodexHooks({}, CMD)
   assert.equal(added.kind, 'updated')
   if (added.kind !== 'updated') return
-  assert.deepEqual(removeHelmCodexHooks(added.config), { hooks: {} })
+  const removed = removeHelmCodexHooks(added.config)
+  assert.equal(removed.kind, 'ok')
+  if (removed.kind !== 'ok') return
+  assert.deepEqual(removed.config, { hooks: {} })
+})
+
+test('removeHelmCodexHooks 遇到看不懂的設定拒絕，不偷偷回一份看起來正常的空設定', () => {
+  // 這是這次審查要修的缺口：refused 分支曾經回傳 `{ hooks: {} }`，
+  // 呼叫端拿到手上跟「本來就沒裝」長得一模一樣，分辨不出來。
+  const r = removeHelmCodexHooks({ hooks: 'not an object' })
+  assert.equal(r.kind, 'refused')
+  if (r.kind !== 'refused') return
+  assert.match(r.reason, /hooks/)
+})
+
+test('hooks.json 頂層不是物件（陣列或字串）時拒絕', () => {
+  for (const bad of [[], 'not an object']) {
+    const r = addHelmCodexHooks(bad, CMD)
+    assert.equal(r.kind, 'refused', `${JSON.stringify(bad)} 應該被拒絕`)
+    if (r.kind !== 'refused') continue
+    assert.match(r.reason, /頂層/)
+  }
 })
 
 test('不就地改動傳進來的設定', () => {

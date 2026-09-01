@@ -106,19 +106,24 @@ export function addHelmCodexHooks(config: unknown, command: string): AddCodexHoo
   return changed ? { kind: 'updated', config: result } : { kind: 'unchanged', config: result }
 }
 
-export function removeHelmCodexHooks(config: unknown): CodexHooksFile {
+export type RemoveCodexHookResult =
+  | { kind: 'ok'; config: CodexHooksFile }
+  | { kind: 'refused'; reason: string }
+
+export function removeHelmCodexHooks(config: unknown): RemoveCodexHookResult {
   const parsed = readConfig(config)
-  if (parsed.kind === 'refused') {
-    // 看不懂的設定不動它。呼叫端會把這件事說出來。
-    return { hooks: {} }
-  }
+  // 看不懂的設定不動它，而且要讓呼叫端分辨得出「不動」跟「動完之後是空的」
+  // 這兩件事不一樣：回傳型別帶上 refused，不能只回一份看起來正常的空設定，
+  // 否則未來接上磁碟寫入的呼叫端會把使用者原本的內容整份覆寫掉。
+  if (parsed.kind === 'refused') return parsed
+
   const next: Record<string, CodexHookGroup[]> = {}
   for (const [event, groups] of Object.entries(parsed.hooks)) {
     const kept = groups.filter((g) => !isHelmGroup(g))
     // 空掉的事件鍵一起收掉，否則移除之後會留下 `"Stop": []` 這種殘骸。
     if (kept.length > 0) next[event] = kept
   }
-  return { hooks: next }
+  return { kind: 'ok', config: { hooks: next } }
 }
 
 export function hasHelmCodexHook(config: unknown): boolean {
