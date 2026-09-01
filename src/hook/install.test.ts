@@ -941,3 +941,88 @@ test('job 沒載入時 uninstall 完全不提 bootout', () => {
   assert.ok(!report.warnings.some((w) => w.includes('bootout')), report.warnings.join('\n'))
   assert.ok(!report.steps.some((s) => s.includes('已停掉')), report.steps.join('\n'))
 })
+
+const CODEX_HOOKS = ['.codex', 'hooks.json']
+
+test('有裝 Codex 時寫進 ~/.codex/hooks.json', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  const written = JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'))
+  assert.deepEqual(Object.keys(written.hooks).sort(), ['PreToolUse', 'Stop'])
+  assert.match(written.hooks.PreToolUse[0].hooks[0].command, /'codex' # HELM_LIVE_MARKER/)
+  assert.match(report.steps.join('\n'), /hooks\.json/)
+})
+
+test('沒裝 Codex 時不寫，而且說得出為什麼', () => {
+  const h = home()
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: false })
+  assert.equal(existsSync(join(h, ...CODEX_HOOKS)), false)
+  assert.match(report.warnings.join('\n'), /Codex/)
+})
+
+test('使用者既有的 hooks.json 只被加一筆，其餘原樣', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const mine = {
+    hooks: {
+      PreToolUse: [{ matcher: '^Bash$', hooks: [{ type: 'command', command: 'my-guard.sh' }] }],
+    },
+  }
+  writeFileSync(join(h, ...CODEX_HOOKS), JSON.stringify(mine, null, 2))
+  installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  const after = JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'))
+  assert.equal(after.hooks.PreToolUse.length, 2)
+  assert.equal(after.hooks.PreToolUse[0].hooks[0].command, 'my-guard.sh')
+})
+
+test('hooks.json 看不懂時不覆寫，改成警告', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  writeFileSync(join(h, ...CODEX_HOOKS), '{ 這不是 JSON')
+  const report = installHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  assert.equal(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'), '{ 這不是 JSON')
+  assert.match(report.warnings.join('\n'), /hooks\.json/)
+})
+
+test('uninstall 只移除 helm 那一筆，使用者的留著', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const mine = {
+    hooks: { PreToolUse: [{ matcher: '^Bash$', hooks: [{ type: 'command', command: 'my-guard.sh' }] }] },
+  }
+  writeFileSync(join(h, ...CODEX_HOOKS), JSON.stringify(mine, null, 2))
+  const paths = resolvePaths({ home: h })
+  installHook(paths, { ...DEPS, codexInstalled: true })
+  uninstallHook(paths, { ...DEPS, codexInstalled: true })
+  const after = JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'))
+  assert.deepEqual(after, mine)
+})
+
+test('uninstall 在 helm 是唯一一筆時，留下一個空的 hooks 物件而不是刪檔', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const paths = resolvePaths({ home: h })
+  installHook(paths, { ...DEPS, codexInstalled: true })
+  uninstallHook(paths, { ...DEPS, codexInstalled: true })
+  // 那個檔案是使用者的，helm 沒有建立它的所有權，不刪。
+  assert.equal(existsSync(join(h, ...CODEX_HOOKS)), true)
+  assert.deepEqual(JSON.parse(readFileSync(join(h, ...CODEX_HOOKS), 'utf8')), { hooks: {} })
+})
+
+test('uninstall 時 hooks.json 看不懂（形狀不對）不覆寫，改成警告', () => {
+  // brief 原本的 Step 4 範例用的是 removeHelmCodexHooks 的舊簽章（直接回傳
+  // config，靠呼叫端自己判斷「看不懂」），上一個 task 審查後改成
+  // { kind: 'refused', reason } / { kind: 'ok', config }。這裡驗的是新簽章
+  // 那一側：JSON 語法沒錯、但 hooks 欄位形狀不是我們認得的（一個字串），
+  // 使用者的檔案要一個位元組都不能被動到，且要說得出原因。
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const broken = { hooks: 'not an object' }
+  const body = JSON.stringify(broken, null, 2)
+  writeFileSync(join(h, ...CODEX_HOOKS), body)
+  const report = uninstallHook(resolvePaths({ home: h }), { ...DEPS, codexInstalled: true })
+  assert.equal(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'), body, '看不懂的設定不能被寫回去')
+  assert.match(report.warnings.join('\n'), /hooks\.json/)
+  assert.match(report.warnings.join('\n'), /hooks 不是物件/)
+})

@@ -14,6 +14,10 @@ export interface HelmPaths {
   prefsFile: string
   hookErrorsLog: string
   backupsDir: string
+  /** ~/.codex，用來判斷這台機器有沒有裝 Codex。 */
+  codexHome: string
+  /** ~/.codex/hooks.json，user 層級，裝一次全機器生效（規格 §2.7）。 */
+  codexHooksFile: string
   /** ~/.helm/serve.json，helm serve 啟動時寫，doctor 讀。 */
   serveFile: string
   /** ~/Library/LaunchAgents，helm serve 的 plist 放這裡。 */
@@ -44,6 +48,8 @@ export function resolvePaths(overrides: PathOverrides = {}): HelmPaths {
     prefsFile: join(helmHome, 'projects.json'),
     hookErrorsLog: join(helmHome, 'hook-errors.log'),
     backupsDir: join(helmHome, 'backups'),
+    codexHome: join(home, '.codex'),
+    codexHooksFile: join(home, '.codex', 'hooks.json'),
     serveFile: join(helmHome, 'serve.json'),
     launchAgentsDir: join(home, 'Library', 'LaunchAgents'),
   }

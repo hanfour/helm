@@ -148,6 +148,7 @@ export function currentPrefs(): {
   serveProbe?: (address: string, port: number) => ProbeResult
   serveBind?: () => BindResult
   hasTailnetAddress?: boolean
+  codexInstalled?: boolean
 } {
   if (process.env['HELM_FAKE_HOME'] === undefined) {
     return { swiftbar: defaultSwiftBarDeps(), ubersicht: defaultUbersichtDeps() }
@@ -176,6 +177,13 @@ export function currentPrefs(): {
       nextStep: '這是端對端測試用的假環境，不需要處理',
     }),
     hasTailnetAddress: false,
+    // codexInstalled 的預設探測（`existsSync(paths.codexHome)`）本來就走
+    // currentPaths() 推導出來的路徑，所以已經被 fake home 隔開，不像上面
+    // 幾項是直接讀這台機器的網路介面或 launchd。這裡仍然給安全預設，是為了
+    // 跟其餘欄位一致：往後如果那個探測邏輯改成看機器層級的狀態，這裡不用
+    // 記得同步更新，端對端測試也不會因為 fixture 湊巧帶了一個 .codex
+    // 目錄而跑出不是測試明確設定的結果。
+    codexInstalled: false,
   }
 }
 
