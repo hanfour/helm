@@ -48,7 +48,7 @@ export async function fetchPeer(
     return { kind: 'unreachable', reason: reasonOf(err) }
   }
 
-  if (!res.ok) return { kind: 'error', reason: `回了 HTTP ${res.status}` }
+  if (!res.ok) return { kind: 'error', reason: `回了 HTTP ${res.status}${await bodyNote(res)}` }
 
   let text: string
   try {
@@ -114,11 +114,72 @@ function joined(chunks: readonly Uint8Array[], total: number): Uint8Array {
   return out
 }
 
+/**
+ * 非 200 時從 body 帶回來的字數上限。
+ *
+ * 這句話要印在 `helm peer` 的一行裡與頁面的括號裡，對方回一整頁 HTML 時
+ * 不能整片貼上去。
+ */
+const REASON_CHARS = 200
+
+/**
+ * 把對方寫在 body 裡的話帶回來，前面加一個冒號；沒有可帶的就回空字串。
+ *
+ * 只留狀態碼的話，403 就只剩一個數字，而它 body 裡那句「helm serve 只接受
+ * 打到 100.64.0.9 或 mac-mini 的請求」是整條路徑上唯一說得出怎麼修的字。
+ */
+async function bodyNote(res: Response): Promise<string> {
+  let text: string
+  try {
+    text = await readCapped(res)
+  } catch {
+    // body 讀不到或超過上限時只剩狀態碼可說。這不是把錯誤吞掉：狀態碼本身
+    // 照樣回得去，而讀不到 body 時能補的資訊本來就是零。
+    return ''
+  }
+  const line = text.replace(/\s+/g, ' ').trim()
+  if (line === '') return ''
+  return line.length <= REASON_CHARS ? `：${line}` : `：${line.slice(0, REASON_CHARS)}…`
+}
+
 function reasonOf(err: unknown): string {
   // `AbortSignal.timeout` 中止時丟的是一個 name 為 TimeoutError 的
   // DOMException，它的 message 只說「The operation was aborted」，沒說等多久。
   if (err instanceof Error && err.name === 'TimeoutError') {
     return `超過 ${PEER_TIMEOUT_MS} ms 沒有回應`
   }
-  return err instanceof Error ? err.message : String(err)
+  if (!(err instanceof Error)) return String(err)
+  // Node 的 fetch 連線失敗時丟的是 `TypeError: fetch failed`，那句話對使用者
+  // 沒有任何用處：真正的原因（connect ECONNREFUSED 100.64.0.1:7391）在 `cause`
+  // 那一層。這個字串會出現在 `helm peer add` 打錯位址的第一句，而那個指令的
+  // 整個存在理由就是讓位址打錯在按下 enter 的當下講清楚。
+  const cause = causeOf(err.cause)
+  return cause === null ? err.message : `${err.message}：${cause}`
+}
+
+/** 往 `cause` 走一層。走不出東西時回 null，讓呼叫端維持原本那句。 */
+function causeOf(cause: unknown): string | null {
+  // 一個名字同時有 A 與 AAAA 兩筆時，Node 把兩次連線失敗包成 AggregateError，
+  // 而它自己的 message 是空的，有用的東西在 `errors` 裡。
+  if (cause instanceof AggregateError) {
+    const first: unknown = cause.errors[0]
+    return first === undefined ? textOf(cause) : causeOf(first)
+  }
+  if (cause instanceof Error) return textOf(cause)
+  if (typeof cause === 'string') return cause.trim() === '' ? null : cause.trim()
+  return null
+}
+
+/**
+ * 一個 Node 的系統錯誤講成一句話。
+ *
+ * `message` 通常已經含著 code（`connect ECONNREFUSED 100.64.0.1:7391`），
+ * 沒含的時候才補上：那是使用者拿去搜尋的關鍵字。
+ */
+function textOf(err: Error): string | null {
+  const raw = (err as NodeJS.ErrnoException).code
+  const code = typeof raw === 'string' && raw !== '' ? raw : null
+  const message = err.message.trim()
+  if (message === '') return code
+  return code !== null && !message.includes(code) ? `${message}（${code}）` : message
 }
