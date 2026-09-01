@@ -1,14 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PAGE_SCRIPT, renderPage, POLL_MS, STALE_MS } from './page.ts'
-import { API_PATH } from './config.ts'
+import { FLEET_PATH } from './config.ts'
 
 test('過期門檻是兩個輪詢週期', () => {
   assert.equal(STALE_MS, POLL_MS * 2)
 })
 
-test('頁面打的是 config 定義的 API 路徑', () => {
-  assert.ok(renderPage().includes(API_PATH))
+test('頁面問的是合併後的那條路徑', () => {
+  // 問 API_PATH 的話頁面只看得到本機，而那正是 P1 的樣子。
+  assert.ok(renderPage().includes(FLEET_PATH))
 })
 
 test('頁面帶 viewport，手機上不會被縮成桌面寬度', () => {

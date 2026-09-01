@@ -1,4 +1,4 @@
-import { API_PATH, POLL_MS, STALE_MS } from './config.ts'
+import { FLEET_PATH, POLL_MS, STALE_MS } from './config.ts'
 
 // 既有的測試從這裡 import 這兩個常數，re-export 讓那些測試不必跟著改。
 export { POLL_MS, STALE_MS }
@@ -29,9 +29,20 @@ const SHORT_ID = 8
 let lastOk = 0
 /** helm 回了非 200 時，它寫在 body 裡的原因。連不上時是 null。 */
 let serverError = null
+/**
+ * 手上這份看板，與收到它的時刻。
+ *
+ * 時刻用 performance.now() 而不是 Date.now()：年齡是伺服器算好的 ageMs 加上
+ * 這個值得出來的，而手機的牆鐘可能被使用者或系統調整，單調計時不會。
+ */
+let fleet = null
+let receivedAt = 0
+/** 每台機器的年齡元素。每秒只換它的文字，不重畫整個結構。 */
+let ageSlots = []
 
-function ago(ms) {
-  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+/** 一段時間長度講成人話。吃的是差值，不是絕對時刻。 */
+function since(ms) {
+  const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return s + ' 秒前'
   const m = Math.round(s / 60)
   if (m < 60) return m + ' 分鐘前'
@@ -39,11 +50,54 @@ function ago(ms) {
   return h < 24 ? h + ' 小時前' : Math.round(h / 24) + ' 天前'
 }
 
-function render(p) {
-  document.getElementById('host').textContent = p.host
-  const total = p.projects.reduce((n, x) => n + x.sessions.length, 0)
-  document.getElementById('meta').textContent =
-    p.projects.length + ' 個專案・' + total + ' 個 session'
+function ago(at) { return since(Date.now() - at) }
+
+function render(m) {
+  const machines = m.machines
+  document.getElementById('host').textContent =
+    machines.length === 1 ? machines[0].name : machines.length + ' 台機器'
+  let total = 0
+  for (const machine of machines) {
+    if (machine.payload === null) continue
+    for (const proj of machine.payload.projects) total += proj.sessions.length
+  }
+  document.getElementById('meta').textContent = total + ' 個 session'
+
+  const parts = []
+  if (m.peersError) {
+    parts.push('<div class="banner on">機器清單讀不動，這頁只列得出本機：' +
+      esc(m.peersError) + '。跑 helm doctor 看細節。</div>')
+  }
+  for (let i = 0; i < machines.length; i++) parts.push(machineHtml(machines[i], i))
+  document.getElementById('body').innerHTML = parts.join('')
+
+  // innerHTML 換掉之後才抓得到新的元素。
+  ageSlots = []
+  for (let i = 0; i < machines.length; i++) {
+    const el = document.getElementById('age-' + i)
+    if (el) ageSlots.push({ el: el, machine: machines[i] })
+  }
+  paintAges()
+}
+
+function machineHtml(machine, i) {
+  const head = '<section class="machine"><h2 class="mname">' + esc(machine.name) +
+    '<span class="age" id="age-' + i + '"></span></h2>'
+  if (machine.state === 'error') {
+    // 那台醒著、helm 也在跑，只是算不出狀態。叫使用者去確認機器醒著是
+    // 白跑一趟，所以這一句與下面那一句不能共用。
+    return head + '<div class="banner on">' + esc(machine.error || '算不出這台機器的狀態') +
+      '</div></section>'
+  }
+  if (machine.state === 'unreachable') {
+    // 年齡與最後成功的時刻寫在標題的 age 上，這裡只說下一步。
+    return head + '<div class="banner on">確認那台機器醒著、在 tailnet 上，而且 helm serve 在跑。' +
+      (machine.error ? '（' + esc(machine.error) + '）' : '') + '</div></section>'
+  }
+  return head + payloadHtml(machine.payload) + '</section>'
+}
+
+function payloadHtml(p) {
   const parts = []
   if (p.adapterFailures.length > 0) {
     parts.push('<div class="banner on">有資料來源失敗了，下面列的不完整：' +
@@ -56,6 +110,10 @@ function render(p) {
     parts.push('<div class="banner on">偏好檔讀不動，釘選與隱藏都沒有生效，' +
       '這份清單可能與那台機器上的 helm status 不一致。</div>')
   }
+  if (p.projects.length === 0) {
+    // 「這台沒有 session」與「問不到這台」是兩件事，不能長得一樣。
+    parts.push('<div class="empty">沒有 session。</div>')
+  }
   for (const proj of p.projects) {
     const rows = proj.sessions.map(function (s) {
       const cls = s.lifecycle === 'running' ? 'running' : s.lifecycle === 'crashed' ? 'crashed' : ''
@@ -65,9 +123,38 @@ function render(p) {
         '<span class="dot"></span><span class="name">' + esc(displayName(s)) + '</span>' +
         '<div class="sub">' + ago(s.updatedAt) + (what ? '　' + what : '') + '</div></div>'
     }).join('')
-    parts.push('<div class="proj"><h2>' + esc(proj.name) + '</h2>' + rows + '</div>')
+    parts.push('<div class="proj"><h3>' + esc(proj.name) + '</h3>' + rows + '</div>')
   }
-  document.getElementById('body').innerHTML = parts.join('')
+  return parts.join('')
+}
+
+/**
+ * 年齡每秒重畫一次，結構不動。
+ *
+ * 伺服器算好的 ageMs 是它抓到那份資料時的年紀，加上這個頁面收到之後又過了
+ * 多久，才是使用者現在看到的東西有多舊。整條路上只有兩個時鐘參與：伺服器
+ * 自己的牆鐘算前半段，這個瀏覽器的單調計時算後半段。對方機器的時鐘與手機
+ * 的牆鐘都不參與，所以兩台機器時間沒對準不會讓年齡變成負數或跳掉。
+ */
+function paintAges() {
+  const extra = performance.now() - receivedAt
+  for (const slot of ageSlots) {
+    slot.el.textContent = ageLabel(slot.machine, extra)
+    const stale = !slot.machine.self && slot.machine.state === 'ok' &&
+      slot.machine.ageMs + extra > STALE_MS
+    if (stale) slot.el.classList.add('stale')
+    else slot.el.classList.remove('stale')
+  }
+}
+
+function ageLabel(machine, extra) {
+  // 本機每次請求即時算，標一個年齡只會讓人以為它也可能是舊的。
+  if (machine.self) return ''
+  if (machine.state === 'error') return '算不出來'
+  if (machine.state === 'unreachable') {
+    return machine.lastOkAt === null ? '還沒問到' : '問不到・最後成功 ' + since(machine.ageMs + extra)
+  }
+  return since(machine.ageMs + extra)
 }
 
 /**
@@ -106,19 +193,17 @@ function paintStaleness() {
 
 async function tick() {
   try {
-    const r = await fetch('${API_PATH}', { cache: 'no-store', signal: AbortSignal.timeout(POLL_MS) })
+    const r = await fetch('${FLEET_PATH}', { cache: 'no-store', signal: AbortSignal.timeout(POLL_MS) })
     if (r.ok) {
-      render(await r.json())
+      fleet = await r.json()
+      receivedAt = performance.now()
+      render(fleet)
       lastOk = Date.now()
       serverError = null
     } else {
-      // helm 有回應，只是算不出這台機器的狀態，而它把原因寫進了 body。
-      // 丟掉那個 body 會讓頁面走進與「連線被拒」完全相同的分支。
       serverError = reasonOf(await r.text(), r.status)
     }
   } catch (e) {
-    // 連線被拒、逾時上限 POLL_MS、回應讀不動，三者都算沒收到。畫面留著舊內容，
-    // 由 paintStaleness 負責說清楚那是舊的。
     serverError = null
   }
   paintStaleness()
@@ -129,11 +214,13 @@ function reasonOf(body, status) {
   return text === '' ? 'HTTP ' + status : text
 }
 
+function paintTick() { paintAges(); paintStaleness() }
+
 tick()
 setInterval(tick, POLL_MS)
 // 與輪詢分開。合在一起的話「超過 10 秒」只會在每個輪詢點被評估，斷線橫幅的
-// 實際落點是 15 秒而不是規格寫的 10 秒。
-setInterval(paintStaleness, PAINT_MS)
+// 實際落點是 15 秒而不是規格寫的 10 秒；每台機器的年齡也會一次跳 5 秒。
+setInterval(paintTick, PAINT_MS)
 `
 
 /**
@@ -157,8 +244,14 @@ export function renderPage(): string {
   .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 16px;
             background: #ffe8e0; color: #8a2b00; display: none; }
   .banner.on { display: block; }
+  .machine { margin-bottom: 28px; }
+  .mname { font-size: 17px; margin: 0 0 10px; padding-bottom: 6px;
+           border-bottom: 1px solid rgba(128,128,128,.3); }
+  .age { font-weight: 400; font-size: 13px; color: #888; margin-left: 10px; }
+  .age.stale { color: #8a2b00; }
+  .empty { color: #888; font-size: 14px; }
   .proj { margin-bottom: 20px; }
-  .proj h2 { font-size: 15px; margin: 0 0 6px; }
+  .proj h3 { font-size: 15px; margin: 0 0 6px; }
   .s { padding: 8px 0; border-top: 1px solid rgba(128,128,128,.25); }
   .s .name { font-weight: 600; }
   /*
