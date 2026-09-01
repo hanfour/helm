@@ -201,8 +201,11 @@ MergedPayload {
     error: string | null               // state 不是 ok 時的原因，給 doctor 用
     payload: FleetPayload | null       // state 不是 ok 時為 null
   }]
+  peersError: string | null            // peers.json 讀不動時的原因
 }
 ```
+
+`peersError` 是實作時補上的。設定檔讀不動時機器清單是空的，而空清單與「這台沒有設定過其他機器」在畫面上長得一模一樣。不把原因帶出去，使用者會看著一個少了半數機器的頁面而沒有任何線索。
 
 `name` 一律用設定檔裡的名字，不用 peer 回的 `host`。問不到的時候也要叫得出名字，兩個來源會讓同一台機器在通與不通時顯示不同的字。peer 回的 `host` 只當診斷：與設定不符時 `doctor` 指出來，可能是位址標錯了。
 
@@ -233,18 +236,18 @@ peer 餵過來的專案名與 session 名會被畫進頁面，是不可信的輸
 P1 已有的四項不變，新增機器清單這一段：
 
 1. 讀 `peers.json`，讀不動或驗不過要說出是哪一筆的哪個欄位有問題
-2. 每台各打一次，通的印往返毫秒數，不通的印原因（連不上、逾時、非 200 的狀態碼）
-3. peer 回的 `host` 與設定的 `name` 不符時指出來，那通常表示位址標錯了
-4. 清單是空的時候印出加入的指令，不當成錯誤
+2. 每台各打一次，通的說通，不通的印原因（連不上、逾時、非 200 的狀態碼）
+3. 清單是空的時候印出加入的指令，不當成錯誤
 
 第 2 項是唯一能證明可用的檢查，其餘讀的都是宣稱。
+
+原本這裡還有一項「peer 回的 `host` 與設定的 `name` 不符時指出來」，實作時移到 `helm peer` 的清單指令。`runChecks` 與 `runDoctor` 都是同步的，而 `probeServe` 只拿得到 HTTP 狀態碼（它用 `curl --output /dev/null --write-out %{http_code}`）；要讀對方回的 `host` 得拿 body，那條路 P1 已經評估過並記在 `probe.ts` 的註解裡：改成非同步要動九處既有測試。同一件事在 `helm peer` 做得到，doctor 再做一次沒有換到東西。同理，通的那一項不印往返毫秒數：那個數字會包含 curl 的行程啟動時間，印出來會誤導。
 
 ## 10. 檔案
 
 | 檔案 | 做什麼 |
 |---|---|
 | `src/serve/peers.ts` | 讀寫 `peers.json`，zod 驗證 |
-| `src/serve/peer-address.ts` | 位址範圍檢查，純函式 |
 | `src/serve/fetch-peer.ts` | 抓一台，帶逾時、大小上限、不跟重導向 |
 | `src/serve/peer-cache.ts` | 每台一份快取與 `lastOkAt`，stale-while-revalidate |
 | `src/serve/merge.ts` | 組出 `MergedPayload`，算年齡 |
@@ -254,7 +257,7 @@ P1 已有的四項不變，新增機器清單這一段：
 | 修改 `src/cli/doctor.ts` | §9 那四項 |
 | 修改 `src/paths.ts` | `peersFile` |
 
-拆成小檔案的理由與 P1 相同：位址檢查是這一輪唯一擋外連的防線，它獨立成一個純函式檔案才測得厚。
+原本這裡列了一個 `src/serve/peer-address.ts` 放位址範圍檢查。實作時發現 `src/serve/bind.ts` 已經有 `isTailnetIPv4`，而且它的作法（拆成四段、每段比對 `/^\d{1,3}$/`、值不超過 255、再檢查前兩段的範圍）已經擋得掉 §12 列的每一種騙人字串。新開一個檔案會產生第二份同樣的判斷，那正是 `widget.ts` 的 `statusOf` 複本造成過的問題，所以兩邊共用 `bind.ts` 那一份。
 
 ## 11. 環境條件
 
@@ -267,6 +270,7 @@ P1 已有的四項不變，新增機器清單這一段：
 | 對方算一次 `collectStatus` | 21 到 46 ms（P1 §5 在 h4 上的量測） |
 | 正常的端到端往返 | 41 到 73 ms |
 | 連不上（port 沒人聽）的失敗時間 | 167 ms |
+| 這台機器一份 `/api/sessions` 的大小 | 5,261 bytes（5 個專案、21 個 session） |
 
 P1 §5 記的 60 到 73 ms 是走 DERP 中繼時的值。直連打通後降到 20 ms 附近，但久沒通訊會退回中繼，所以逾時仍要照中繼的情況抓。2000 ms 對最壞情況有 27 倍餘裕。
 
