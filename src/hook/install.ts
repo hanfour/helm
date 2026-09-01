@@ -227,7 +227,7 @@ function apply(
     const command = buildHookCommand(paths.helmLive, paths.hookErrorsLog, undefined, nodeBin, 'codex')
     const result = addHelmCodexHooks(existing, command)
     if (result.kind === 'refused') {
-      warnings.push(`${paths.codexHooksFile} 的 ${result.reason}，未改動它。Codex 的 hook 沒有安裝。`)
+      warnings.push(`${paths.codexHooksFile} 的 ${result.reason}，未改動它。Codex 的 hook 沒有安裝，請先修好那個檔案再重跑 helm install。`)
       return
     }
     if (result.kind === 'unchanged') {
@@ -640,10 +640,9 @@ function isOurScript(path: string): boolean {
 const UNREADABLE = Symbol('unreadable')
 
 /**
- * Reads and parses a JSON config file helm does not own — used for both
- * `claudeSettings` and `codexHooksFile`. Nothing here is specific to either
- * one: it only decides "did this parse into something we can safely merge
- * into", never what that something means.
+ * 讀取並解析一份 helm 不擁有的 JSON 設定檔：`claudeSettings` 與
+ * `codexHooksFile` 共用這一份實作。這裡完全不管內容代表什麼，只回答一個
+ * 問題：這份東西解析出來的形狀，能不能安全地拿去合併。
  */
 function readJsonFile(file: string): unknown {
   if (!existsSync(file)) return {}
