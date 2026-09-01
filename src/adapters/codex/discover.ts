@@ -140,8 +140,9 @@ export function discoverCodex(opts: CodexOptions, deps: CodexDeps): CodexResult 
           endedWith: cwdHasProcess ? 'unknown' : deps.ending(newest.path),
           isExec,
         })
-      // 有 marker 就是有 hook 在回報，而 hook 只在 session 活著時寫得出東西。
-      // running 與 stopped 都表示這個 session 還在，差別在它此刻忙不忙。
+      // 採信的 marker 就是有 hook 在回報，而 hook 只在 session 活著時寫得出
+      // 東西。running 與 stopped 都表示這個 session 還在，差別在它此刻忙不忙
+      // （stopped 還要行程表背書，見 `trustedMarker`）。
       : { lifecycle: 'running' as const, confidence: 'high' as const }
     return {
       adapterId: CODEX_ADAPTER_ID,

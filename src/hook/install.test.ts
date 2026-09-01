@@ -1082,6 +1082,17 @@ test('重複安裝不會再備份一次已經含 helm hook 的 hooks.json', () =
   assert.ok(!body.includes('HELM_LIVE_MARKER'), '備份必須是安裝前的乾淨狀態')
 })
 
+test('指令沒變的第二次安裝說「已經是最新的」，不會再寫一次檔', () => {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  const paths = resolvePaths({ home: h })
+  installHook(paths, { ...DEPS, codexInstalled: true })
+  const before = readFileSync(join(h, ...CODEX_HOOKS), 'utf8')
+  const report = installHook(paths, { ...DEPS, codexInstalled: true, now: () => 1786000001000 })
+  assert.match(report.steps.join('\n'), /hooks\.json 的 hook 已經是最新的/)
+  assert.equal(readFileSync(join(h, ...CODEX_HOOKS), 'utf8'), before)
+})
+
 test('hooks.json 本來就不存在時不備份，因為沒有東西可以還原', () => {
   const h = home()
   mkdirSync(join(h, '.codex'), { recursive: true })
