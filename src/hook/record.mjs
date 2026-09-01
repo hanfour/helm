@@ -1,4 +1,8 @@
-// PreToolUse hook. Runs before every single tool call on the user's machine.
+// PreToolUse 與 Stop hook。跑在使用者機器上每一次工具呼叫之前。
+//
+// 兩家共用這一份：Claude Code 與 Codex 的 payload 在 `tool_name` 與
+// `tool_input` 兩個欄位上同名同義（規格 §2.2 有實測的形狀），差別只在
+// Codex 多給 `hook_event_name` 與 `transcript_path`。
 //
 // Deliberately plain .mjs with no imports at all. Two reasons, both measured:
 //   - Node strips types from .ts on every run: 71.6 ms against 50.7 ms for
@@ -27,9 +31,16 @@ import { join } from 'node:path'
 /** Matches the reader's cap so the hot path never writes bytes nobody reads. */
 const MAX_SUMMARY = 200
 const MAX_TOOL_NAME = 100
+/** 路徑不該無限長，而這個值會被寫進每次工具呼叫都要重寫的檔案。 */
+const MAX_PATH = 1024
 
 /** The value becomes a filename, so nothing but a UUID shape is accepted. */
 const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+
+/** 呼叫端傳進來的來源。舊的安裝沒有這個參數，那時一定是 Claude Code。 */
+const ADAPTERS = new Set(['claude-code', 'codex'])
+/** 最後一則回覆只是拿來顯示的，與 summary 同一個上限。 */
+const MAX_LAST_MESSAGE = 200
 
 /**
  * Every path through this file ends at exit 0. A PreToolUse hook that exits 2
@@ -38,7 +49,7 @@ const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}
  * the tool unusable in a different way.
  */
 function main() {
-  const [liveDir, errorsLog] = process.argv.slice(2)
+  const [liveDir, errorsLog, adapterArg] = process.argv.slice(2)
   if (process.env.HELM_OFF === '1' || !liveDir) return
 
   const payload = parse(readStdin())
@@ -47,11 +58,22 @@ function main() {
   const sessionId = payload.session_id
   if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return
 
+  const adapter = ADAPTERS.has(adapterArg) ? adapterArg : 'claude-code'
+  // Codex 的 Stop 是一個 turn 結束，不是 session 結束（規格 §2.8）。
+  // Claude Code 那邊沒有這個欄位，一律當成 running。
+  const stopped = payload.hook_event_name === 'Stop'
+
   writeAtomic(join(liveDir, `${sessionId}.json`), `${JSON.stringify({
     sessionId,
     ts: 0,
-    toolName: trim(payload.tool_name, MAX_TOOL_NAME),
-    summary: trim(summaryOf(payload.tool_input), MAX_SUMMARY),
+    adapter,
+    kind: stopped ? 'stopped' : 'running',
+    // Codex 直接給了它，Claude Code 沒有這個欄位。有的話讀取端就不必
+    // 從 cwd 反推是哪一個 transcript。
+    transcriptPath: trim(payload.transcript_path, MAX_PATH),
+    toolName: stopped ? '' : trim(payload.tool_name, MAX_TOOL_NAME),
+    summary: stopped ? '' : trim(summaryOf(payload.tool_input), MAX_SUMMARY),
+    lastMessage: stopped ? trim(payload.last_assistant_message, MAX_LAST_MESSAGE) : '',
   })}\n`, errorsLog)
 }
 

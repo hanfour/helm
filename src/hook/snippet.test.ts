@@ -69,7 +69,10 @@ const toolOf = (r: Run) => (r.written as { toolName: string } | null)?.toolName
 test('一般 Bash 呼叫寫出 sessionId、toolName 與指令摘要', () => {
   const r = runHook(bash('npm test'))
   assert.equal(r.code, 0)
-  assert.deepEqual(r.written, { sessionId: ID, ts: 0, toolName: 'Bash', summary: 'npm test' })
+  assert.deepEqual(r.written, {
+    sessionId: ID, ts: 0, adapter: 'claude-code', kind: 'running',
+    transcriptPath: '', toolName: 'Bash', summary: 'npm test', lastMessage: '',
+  })
 })
 
 test('Write 之類的工具改用 file_path 當摘要', () => {

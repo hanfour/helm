@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readLiveMarker } from './live.ts'
-import { buildHookCommand } from '../hook/snippet.ts'
+import { buildHookCommand, recorderPath } from '../hook/snippet.ts'
 import { tempDir } from '../temp-dir.ts'
 
 function liveDir(files: Record<string, string>): string {
@@ -13,6 +13,25 @@ function liveDir(files: Record<string, string>): string {
   mkdirSync(dir, { recursive: true })
   for (const [n, b] of Object.entries(files)) writeFileSync(join(dir, n), b)
   return dir
+}
+
+/** 一個空的 live 目錄，給 runRecorder 實際寫入用。 */
+function tempLiveDir(): string {
+  return tempDir('helm-live-')
+}
+
+/**
+ * 直接跑 record.mjs 本人（不透過 buildHookCommand 的 shell 包裝），把
+ * payload 從 stdin 餵進去。`adapter` 對到腳本 argv 的第三個參數，省略時
+ * 模擬舊安裝沒有帶這個參數的樣子。
+ */
+function runRecorder(dir: string, payload: string, adapter?: string): void {
+  const args = [recorderPath(), dir, join(dir, 'errors.log')]
+  if (adapter !== undefined) args.push(adapter)
+  execFileSync(process.execPath, ['--no-warnings', ...args], {
+    input: payload,
+    stdio: ['pipe', 'ignore', 'ignore'],
+  })
 }
 
 test('讀出有效的 live marker', () => {
@@ -119,4 +138,81 @@ test('內容的 sessionId 與檔名不符時視為壞掉，不採信內容', () 
 
 test('檔案不存在仍然回 null —— 那才是「沒有 marker」', () => {
   assert.equal(readLiveMarker(liveDir({}), 'nope'), null)
+})
+
+test('Codex 的 PreToolUse 事件寫出帶 adapter 的 marker', () => {
+  const dir = tempLiveDir()
+  const payload = JSON.stringify({
+    session_id: '01a05aa8-8db6-7b81-92d7-dd7a2d43f8ef',
+    hook_event_name: 'PreToolUse',
+    cwd: '/Users/someone/work/proj',
+    transcript_path: '/Users/someone/.codex/sessions/2026/09/01/rollout-x.jsonl',
+    tool_name: 'Bash',
+    tool_input: { command: 'echo hello' },
+  })
+  runRecorder(dir, payload, 'codex')
+
+  const marker = readLiveMarker(dir, '01a05aa8-8db6-7b81-92d7-dd7a2d43f8ef')
+  assert.equal(marker?.adapter, 'codex')
+  assert.equal(marker?.kind, 'running')
+  assert.equal(marker?.toolName, 'Bash')
+  assert.equal(marker?.summary, 'echo hello')
+  assert.equal(marker?.transcriptPath, '/Users/someone/.codex/sessions/2026/09/01/rollout-x.jsonl')
+})
+
+test('Codex 的 Stop 事件寫出 kind 為 stopped 的 marker，帶最後一則回覆', () => {
+  const dir = tempLiveDir()
+  const payload = JSON.stringify({
+    session_id: '01a05aa9-1be1-7350-8fbc-92c270f98de8',
+    hook_event_name: 'Stop',
+    cwd: '/Users/someone/work/proj',
+    transcript_path: '/Users/someone/.codex/sessions/2026/09/01/rollout-y.jsonl',
+    stop_hook_active: false,
+    last_assistant_message: 'hello',
+  })
+  runRecorder(dir, payload, 'codex')
+
+  const marker = readLiveMarker(dir, '01a05aa9-1be1-7350-8fbc-92c270f98de8')
+  assert.equal(marker?.kind, 'stopped')
+  assert.equal(marker?.lastMessage, 'hello')
+  assert.equal(marker?.toolName, '')
+})
+
+test('沒有傳 adapter 時預設是 claude-code，舊的安裝不會壞', () => {
+  const dir = tempLiveDir()
+  const payload = JSON.stringify({
+    session_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    tool_name: 'Bash',
+    tool_input: { command: 'npm test' },
+  })
+  runRecorder(dir, payload)
+
+  const marker = readLiveMarker(dir, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
+  assert.equal(marker?.adapter, 'claude-code')
+  assert.equal(marker?.kind, 'running')
+})
+
+test('Claude Code 沒有 hook_event_name 時仍然算 running', () => {
+  const dir = tempLiveDir()
+  const payload = JSON.stringify({
+    session_id: 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee',
+    tool_name: 'Read',
+    tool_input: { file_path: '/tmp/x.ts' },
+  })
+  runRecorder(dir, payload, 'claude-code')
+
+  assert.equal(readLiveMarker(dir, 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee')?.kind, 'running')
+})
+
+test('lastMessage 有長度上限，一則超長回覆不會把 marker 撐大', () => {
+  const dir = tempLiveDir()
+  const payload = JSON.stringify({
+    session_id: 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee',
+    hook_event_name: 'Stop',
+    last_assistant_message: 'x'.repeat(5000),
+  })
+  runRecorder(dir, payload, 'codex')
+
+  const marker = readLiveMarker(dir, 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee')
+  assert.ok((marker?.lastMessage ?? '').length <= 200)
 })
