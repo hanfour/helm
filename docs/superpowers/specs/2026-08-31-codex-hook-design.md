@@ -67,6 +67,30 @@ hook 確實執行的那一次，`~/.codex/logs_2.sqlite` 在該時段的 400 多
 
 Codex 把每個 hook 記在 `~/.codex/config.toml` 的 `[hooks.state]`，鍵是 `<hooks.json 路徑>:<事件>:<索引>`，值是 `trusted_hash`。測試中三筆都只有 `trusted_hash` 沒有 `enabled`，而三個 hook 全部執行了，所以 `enabled` 不是執行的條件。
 
+### 2.7 user 層級的 hooks.json 生效，兩層相加
+
+`~/.codex/hooks.json` 寫進去之後，一個全新、沒有 `.codex/` 目錄、沒被信任過的專案照樣觸發三個事件。在已經有專案層級 hooks.json 的 super-dsp-2.0 裡，兩層都跑，是相加不是覆蓋。
+
+### 2.8 `SessionEnd` 不觸發
+
+Codex 認得這個事件名稱（把 `session_end:0:0` 寫進了 `hooks.state`），但兩次量測中一次都沒觸發，即使 session 都已經結束（`ps` 查到 0 個 codex 行程）。
+
+`Stop` 是一個 turn 結束，不是 session 結束，與 Claude Code 語意相同：兩次都在 `PostToolUse` 之後 1.7 秒與 4.0 秒觸發，帶著 `last_assistant_message`。
+
+所以「這個 session 被關掉了嗎」在 Codex 這邊拿不到事件。
+
+### 2.9 hook 的延遲
+
+用與 helm 實際會用的同型 `.mjs`（沒有任何 import），以 `process.uptime()` 量從行程啟動到寫完：
+
+| | 值 |
+|---|---|
+| 中位 | 15.5 ms |
+| 最小 | 14.4 ms |
+| 最大 | 30.9 ms |
+
+比 Claude Code 那邊的 21 ms 快，因為那邊是 `.ts`，每次要 type stripping。
+
 ## 3. 目標與非目標
 
 ### 目標
@@ -95,7 +119,7 @@ Codex 把每個 hook 記在 `~/.codex/config.toml` 的 `[hooks.state]`，鍵是 
 
 這與 Claude Code 那邊「transcript 為主、registry 補上還活著嗎」是同一個形狀：兩個來源各自回答自己能回答的，誰都不假裝知道對方的部分。
 
-「中斷」的判定這一輪不動。它取決於 `Stop` 在 session 被 Ctrl-C 殺掉時會不會觸發（§12 第四項），量完之前沿用現有規則：超過六小時沒動靜的 Codex session 不會被說成中斷，因為那時 helm 其實不知道它是當機還是正常關掉。
+「中斷」的判定這一輪不動，而且是量完之後的結論不是保留態度。`SessionEnd` 不觸發（§2.8），所以「這個 session 被關掉了嗎」在 Codex 這邊拿不到任何事件。沿用現有規則：超過六小時沒動靜的 Codex session 不會被說成中斷，因為那時 helm 其實不知道它是當機還是正常關掉。
 
 ## 5. hook 的形狀
 
@@ -124,11 +148,9 @@ marker 多一個 `adapter` 欄位。它現在只有一個消費者（呈現層�
 
 `helm install` 多寫一份 Codex hook，`helm uninstall` 收回，照現有規矩：先備份、只動 helm 自己那一筆、每件事都印出來。
 
-裝的位置取決於 §12 的第一項量測。`HookSource` 的 enum 有 `user`，所以 `~/.codex/hooks.json` 這個層級應該存在，但沒有實測過；量完才寫得出安裝步驟。
+裝在 `~/.codex/hooks.json`，也就是 user 層級。實測（§2.7）：一個全新、沒有 `.codex/` 目錄、沒被信任過的專案照樣觸發，所以裝一次全機器生效，不必每個專案裝一份。
 
-如果 user 層級不成立，退而求其次是每個專案裝一次，那要在 `install` 的輸出裡說清楚涵蓋範圍，不能讓使用者以為裝一次就全機器生效。這正是這個專案出過四次的那種錯。
-
-不論哪一層，`install` 都必須說出使用者接下來要做什麼。Codex 有信任機制（§2.6），而測試中它是自動記錄的，因為那個專案早已 trusted；一台沒有信任過的機器上會發生什麼，是 §12 的第三項。
+這個檔案可能已經有使用者自己的內容，`install` 要加自己那一筆而不是覆寫（§9）。使用者的專案層級設定不受影響，兩層是相加的。
 
 ## 8. doctor
 
@@ -152,7 +174,7 @@ hook 本身的規矩與 Claude Code 那份相同：以 `async` 安裝、永遠�
 
 ## 10. 效能
 
-Codex 每次工具呼叫會多一個行程。Claude Code 那邊同一件事量到 21 ms，這是 hook 寫成無 import `.mjs` 的原因。Codex 這邊要重新量（§12 第五項），因為它的工具呼叫頻率與 Claude Code 不同。
+Codex 每次工具呼叫會多一個行程，實測中位 15.5 ms（§2.9）。這比 Claude Code 那邊的 21 ms 低，因為那邊是 `.ts` 每次要 type stripping。hook 維持寫成無 import 的 `.mjs`，這個數字就是那個決定的理由。
 
 `Stop` 每個 session 只跑一次，成本可忽略。
 
@@ -164,20 +186,25 @@ hook 本身用真實檔案測，fixture 寫到 `/private/var/tmp`。payload 的�
 
 測試絕不碰真實的 `~/.codex`。
 
-## 12. 進場前要量的五件事
+## 12. 量測結果
 
-沒有數字之前不寫實作步驟。
+五項都量完了，結果在 §2.7 到 §2.9 與下表。
 
-1. `~/.codex/hooks.json` 這個 user 層級位置到底吃不吃。這決定 §7 整節。
-2. user 層級與專案層級並存時的行為。這台機器的 super-dsp-2.0 已經有一份專案層級的設定，兩者同時存在時是相加、覆蓋、還是其中一個被忽略。
-3. 一台沒有信任過的機器上，helm 寫進 hooks.json 之後使用者要做什麼。測試中 Codex 自動記了 `trusted_hash`，但那是因為專案早已 `trust_level = "trusted"`。
-4. `Stop` 在 session 被 Ctrl-C 中斷時會不會觸發。這決定「中斷」與「跑完了」分不分得開。
-5. hook 對每次工具呼叫的延遲。Claude Code 那邊是 21 ms。
+| | 問的事 | 答案 | 影響 |
+|---|---|---|---|
+| 1 | `~/.codex/hooks.json` 吃不吃 | 吃 | §7 定案為 user 層級，裝一次全機器生效 |
+| 2 | 兩層並存的行為 | 相加，不是覆蓋 | 使用者既有的專案設定不受影響 |
+| 3 | 信任要使用者做什麼 | 見下 | §7 的 install 輸出 |
+| 4 | session 結束的事件 | `SessionEnd` 不觸發 | §4 的中斷判定維持現有推論 |
+| 5 | hook 的延遲 | 中位 15.5 ms | §10 |
+
+第三項的細節：一個全新專案第一次跑 `codex` 時，Codex 會問使用者是否信任。使用者確認之後，`~/.codex/hooks.json` 的四個事件全部被自動記進 `hooks.state`，帶 `trusted_hash`，沒有另外針對 hook 再問一次。
 
 ## 13. 已知限制
 
 - `codex exec` 不執行 hook（§2.4），所以程式跑的 Codex session 永遠停在低信心。這與 Claude Code 那邊的處理一致：`sdk-cli` 的 session 預設就被過濾掉。
 - Codex 的 log 不記 hook 執行（§2.5），所以 hook 沒跑時無法從 Codex 這一側診斷，只能靠 helm 自己的 marker。
+- `SessionEnd` 不觸發（§2.8），所以 Codex session 被關掉這件事沒有事件可用。這與 Claude Code 那邊不同，那邊有 registry 檔可以看它還在不在。
 - app-server 協定（`ThreadList`、`ThreadRead`）可以提供比 rollout 掃描更可信的 session 清單，但它需要 daemon 在跑，而這台機器的 `~/.codex/ipc/ipc.sock` 目前沒有 listener。那是另一輪的事。
 
 ## 14. 完成的判準
