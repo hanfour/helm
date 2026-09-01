@@ -15,6 +15,7 @@ import { fakePrefs, NO_PREFS } from './test-prefs.ts'
 import { installHook } from './install.ts'
 import { tempDir } from '../temp-dir.ts'
 import { addHelmCodexHooks } from './codex-hooks.ts'
+import { buildHookCommand } from './snippet.ts'
 
 const NOW = Date.UTC(2026, 7, 11, 12, 0, 0)
 const DAY = 86_400_000
@@ -99,8 +100,9 @@ const find = (checks: readonly Check[], name: string) =>
   checks.find((c) => c.name.includes(name))
 
 /** 一份真的裝好了 helm hook 的 `~/.codex/hooks.json`，用產生它的函式做出來，
- *  而不是手寫，避免假設定跟真正的形狀走樣。 */
-const CODEX_CMD = "exec '/bin/node' --no-warnings '/r.mjs' '/live' '/err.log' 'codex' # HELM_LIVE_MARKER"
+ *  而不是手寫，避免假設定跟真正的形狀走樣。指令本身同理：`hasHelmCodexHook`
+ *  認的是 `buildHookCommand` 寫出來的結構指紋。 */
+const CODEX_CMD = buildHookCommand('/live', '/err.log', '/repo/src/hook/record.mjs', '/bin/node', 'codex')
 const HELM_CODEX_CONFIG = (() => {
   const r = addHelmCodexHooks({}, CODEX_CMD)
   if (r.kind === 'refused') throw new Error(`fixture 建構失敗：${r.reason}`)

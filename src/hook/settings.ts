@@ -20,8 +20,13 @@ const PreToolUseSchema = z.array(HookGroup)
  * now an absolute path that varies per machine and changes on a Node upgrade,
  * so it cannot be part of the match — but `record.mjs` and the marker together
  * are specific enough that nothing else is mistaken for helm's own entry.
+ *
+ * 匯出給 `codex-hooks.ts` 用。兩家的 hook 指令是同一個 `buildHookCommand`
+ * 產出來的，所以「哪一筆是 helm 自己的」也必須是同一組指紋：Codex 那一側
+ * 曾經改認 `statusMessage`，那是 helm 自己加的裝飾欄位，使用者手動整理
+ * hooks.json 時把它拿掉，helm 就認不得自己那一筆了。
  */
-const COMMAND_SIGNS = ['exec ', '--no-warnings ', 'record.mjs'] as const
+export const COMMAND_SIGNS = ['exec ', '--no-warnings ', 'record.mjs'] as const
 
 type Settings = Record<string, unknown>
 
