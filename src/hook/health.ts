@@ -8,6 +8,7 @@ import type { HelmPaths } from '../paths.ts'
 import { quarantinePath } from '../projects/prefs.ts'
 import { readLiveMarker } from '../reconcile/live.ts'
 import { hasHelmHook, helmHookCommand } from './settings.ts'
+import { hasHelmCodexHook } from './codex-hooks.ts'
 import { HOOK_MARKER } from './snippet.ts'
 import { referencedPaths } from './referenced.ts'
 import { appInstalled } from './app-present.ts'
@@ -62,6 +63,13 @@ export interface CheckDeps {
   serveAgentLoaded?: boolean
   serveProbe?: (address: string, port: number) => ProbeResult
   serveBind?: () => BindResult
+  /**
+   * `~/.codex/hooks.json` 讀出來的結果。注入的理由與 `*Installed` 相同：
+   * 讀真實家目錄會讓這條檢查隨機器狀態時綠時紅。
+   */
+  codexHooks?: CodexHooksRead
+  /** ~/.helm/live 裡有沒有任何一個 adapter 是 codex 的 marker。 */
+  codexMarkerSeen?: boolean
 }
 
 /**
@@ -130,6 +138,11 @@ export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}):
       probe: deps.serveProbe ?? probeServe,
       bind: deps.serveBind ?? (() => resolveBindAddress()),
     }),
+    codexHook(
+      deps.codexHooks ?? readCodexHooks(paths),
+      deps.codexMarkerSeen ?? anyCodexMarker(paths),
+      paths.codexHooksFile,
+    ),
   ]
 }
 
@@ -196,6 +209,97 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
   }
 
   return [agent, reachable, addrCheck, info]
+}
+
+/**
+ * Codex 的 hook 有沒有在運作。
+ *
+ * 判準是「有沒有 marker」而不是「檔案在不在」，因為那兩件事會分開：裝在
+ * Codex 不讀的位置、信任流程沒走完、使用者只用 `codex exec`（實測不執行
+ * hook，規格 §2.4），這三種在檔案層面完全看不出差別，而它們的後果都是
+ * 「helm 對 Codex 的判定悄悄退回低信心」。
+ */
+function codexHook(read: CodexHooksRead, markerSeen: boolean, file: string): Check {
+  const name = 'Codex hook'
+  if (read.kind === 'none') {
+    return { name, ok: true, detail: '沒有偵測到 Codex，這一項不適用' }
+  }
+  // 「讀不到」與「沒安裝」曾經被混成同一件事，於是 doctor 說「沒有安裝，跑
+  // helm install」，而 install 對同一個檔案回的是「無法解析，未改動它」：
+  // doctor 指的下一步治不好它自己指名的病。
+  if (read.kind === 'unreadable') {
+    return {
+      name,
+      ok: false,
+      detail: `${file} 讀不到或解析不出一個物件（helm install 也會因為同一個理由拒絕改它）。`
+        + '先修好那個檔案，或把它移開讓 helm 重新產生，再跑 helm install。',
+    }
+  }
+  const config = read.config
+  if (!hasHelmCodexHook(config)) {
+    return {
+      name,
+      ok: false,
+      detail: '沒有安裝。跑 helm install 之後，Codex 的判定才會從低信心變成高信心。',
+    }
+  }
+  if (!markerSeen) {
+    return {
+      name,
+      ok: false,
+      detail: '已安裝，但沒有任何 Codex session 回報過。開一個 Codex session 做一件事，再跑一次 doctor。'
+        + '仍然沒有的話，可能是 Codex 沒讀到那份設定、信任流程還沒完成、或你用的是 codex exec（那個模式不執行 hook）。',
+    }
+  }
+  return { name, ok: true, detail: 'Codex session 有回報' }
+}
+
+/**
+ * `~/.codex/hooks.json` 的三種可分辨結果。
+ *
+ * 三種的下一步都不一樣，所以它們不能塌成同一個值：沒有 Codex 是「這一項不
+ * 適用」，讀不到是「先去修那個檔案」，讀得到才輪到「裝了沒、跑過沒」。
+ */
+export type CodexHooksRead =
+  | { kind: 'none' }
+  | { kind: 'unreadable' }
+  | { kind: 'content'; config: unknown }
+
+function readCodexHooks(paths: HelmPaths): CodexHooksRead {
+  if (!existsSync(paths.codexHome)) return { kind: 'none' }
+  // 檔案還不存在是「還沒裝」，不是「壞掉」，而空物件正好就是那個意思。
+  if (!existsSync(paths.codexHooksFile)) return { kind: 'content', config: {} }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(paths.codexHooksFile, 'utf8'))
+  } catch {
+    // 語法錯誤與權限讀不到都落在這裡。兩者 doctor 能給的下一步相同：這個
+    // 檔案要先能讀、能解析，install 才動得了它。
+    return { kind: 'unreadable' }
+  }
+  // 判準與 install 的 `readJsonFile` 同一條：解析得出來不等於合得進去。
+  // 內容剛好是 JSON 字面值 `null` 的檔案曾經一路走到「沒有偵測到 Codex」
+  // 那個綠燈，用一句「這一項不適用」蓋住一個壞掉的檔案。
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? { kind: 'content', config: parsed }
+    : { kind: 'unreadable' }
+}
+
+/** ~/.helm/live 裡有沒有任何一個 Codex 寫的 marker。 */
+function anyCodexMarker(paths: HelmPaths): boolean {
+  try {
+    return readdirSync(paths.helmLive)
+      .filter((f) => f.endsWith('.json'))
+      .some((f) => {
+        try {
+          return JSON.parse(readFileSync(join(paths.helmLive, f), 'utf8'))?.adapter === 'codex'
+        } catch {
+          return false
+        }
+      })
+  } catch {
+    return false
+  }
 }
 
 /**

@@ -24,7 +24,10 @@ function session(over: Partial<SessionState> = {}): SessionState {
     idleSince: null,
     lifecycle: 'running',
     lifecycleConfidence: 'high',
-    live: { sessionId: 'abc-123', ts: 1_900, toolName: 'Bash', summary: 'npm test', degraded: false },
+    live: {
+      sessionId: 'abc-123', ts: 1_900, toolName: 'Bash', summary: 'npm test',
+      adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
+    },
     taskStatus: null,
     ...over,
   }

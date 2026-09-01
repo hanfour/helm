@@ -127,7 +127,10 @@ test('busy 的 session 顯示此刻在跑什麼 —— 這正是 hook 存在的�
   const out = renderSwiftBar(board([proj({
     sessions: [sess({
       nativeStatus: 'busy',
-      live: { sessionId: 'x', ts: NOW, toolName: 'Bash', summary: 'npm test', degraded: false },
+      live: {
+        sessionId: 'x', ts: NOW, toolName: 'Bash', summary: 'npm test',
+        adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
+      },
     })],
   })]), OPTS)
   assert.match(out, /Bash/)
@@ -140,7 +143,10 @@ test('管線字元被過濾掉 —— 它是 SwiftBar 的參數分隔符，會�
   const out = renderSwiftBar(board([proj({
     sessions: [sess({
       nativeStatus: 'busy',
-      live: { sessionId: 'x', ts: NOW, toolName: 'Bash', summary: 'ps aux | grep node', degraded: false },
+      live: {
+        sessionId: 'x', ts: NOW, toolName: 'Bash', summary: 'ps aux | grep node',
+        adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
+      },
     })],
   })]), OPTS)
   const line = out.split('\n').find((l) => l.includes('grep node')) ?? ''
@@ -165,7 +171,10 @@ test('每一列的參數都接在唯一一個管線字元之後', () => {
     sessions: [sess({
       sessionId: 'c|d-1111-2222-3333-444444444444',
       nativeStatus: 'busy',
-      live: { sessionId: 'x', ts: NOW, toolName: 'Ba|sh', summary: 'a | b | c', degraded: false },
+      live: {
+        sessionId: 'x', ts: NOW, toolName: 'Ba|sh', summary: 'a | b | c',
+        adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
+      },
     })],
   })], { invalid: 1 }), OPTS)
   for (const line of out.split('\n').filter((l) => l !== '' && l !== '---')) {
@@ -220,7 +229,8 @@ test('控制字元被清掉 —— 一個 CR 就能偽造一整列選單', () =>
       nativeStatus: 'busy',
       live: {
         sessionId: 'x', ts: NOW, toolName: 'Bash',
-        summary: `a${CR}${ESC}[31mred${TAB}b${LINE_SEP}c`, degraded: false,
+        summary: `a${CR}${ESC}[31mred${TAB}b${LINE_SEP}c`,
+        adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
       },
     })],
   })]), OPTS)
@@ -271,7 +281,10 @@ test('已結束的 session 不顯示殘留的 live marker', () => {
     sessions: [sess({
       lifecycle: 'ended_clean',
       nativeStatus: null,
-      live: { sessionId: 'x', ts: NOW, toolName: 'Bash', summary: 'rm -rf tmp', degraded: false },
+      live: {
+        sessionId: 'x', ts: NOW, toolName: 'Bash', summary: 'rm -rf tmp',
+        adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
+      },
     })],
   })]), OPTS)
   assert.ok(!out.includes('rm -rf tmp'), out)

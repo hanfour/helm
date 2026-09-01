@@ -5,6 +5,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { HelmPaths } from '../paths.ts'
+import { addHelmCodexHooks, hasHelmCodexHook, removeHelmCodexHooks } from './codex-hooks.ts'
 import { addHelmHook, hasHelmHook, removeHelmHook } from './settings.ts'
 import { buildHookCommand, HOOK_MARKER, shellQuote } from './snippet.ts'
 import {
@@ -88,6 +89,8 @@ export interface InstallDeps {
   /** Likewise for the desktop widget. */
   ubersichtInstalled?: boolean
   ubersicht?: UbersichtDeps
+  /** 與兩個 GUI app 同一個理由：探測真實機器會讓測試隨機器狀態時綠時紅。 */
+  codexInstalled?: boolean
   /**
    * 手機看板那一項，理由與上面兩個 `*Installed` 完全相同：不注入的話，
    * install 寫不寫 plist 會取決於跑測試的機器此刻有沒有 tailnet 位址。
@@ -116,7 +119,7 @@ export interface InstallReport {
  * failed to parse would destroy every setting the user has.
  */
 export function installHook(paths: HelmPaths, deps: InstallDeps): InstallReport {
-  const settings = readSettings(paths.claudeSettings)
+  const settings = readJsonFile(paths.claudeSettings)
   if (settings === UNREADABLE) {
     return {
       steps: [],
@@ -165,7 +168,7 @@ function apply(
   // and a user restoring "the most recent backup" would get helm back —
   // exactly the opposite of what they asked for. The pid guards against two
   // installs in the same millisecond overwriting each other's copy.
-  if (existsSync(paths.claudeSettings) && !hasHelmHook(readSettings(paths.claudeSettings))) {
+  if (existsSync(paths.claudeSettings) && !hasHelmHook(readJsonFile(paths.claudeSettings))) {
     const stamp = new Date(deps.now()).toISOString().replace(/:/g, '-')
     const backup = join(paths.backupsDir, `settings-${stamp}.${process.pid}.json`)
     mkdirSync(paths.backupsDir, { recursive: true })
@@ -208,6 +211,44 @@ function apply(
   // widget was never installed, and even the PATH warning went unprinted.
   isolate('SwiftBar', () => installPlugin(paths, deps, invocation, steps, warnings), warnings)
   isolate('Übersicht', () => installWidget(paths, deps, invocation, steps, warnings), warnings)
+
+  // 與兩個 GUI app 一樣獨立處理：~/.codex 不可寫時，不能連帶讓前面已經
+  // 完成的步驟變成沒回報。
+  isolate('Codex hook', () => {
+    if (!(deps.codexInstalled ?? existsSync(paths.codexHome))) {
+      warnings.push('沒有偵測到 Codex（找不到 ~/.codex），Codex 的 hook 沒有安裝。裝了 Codex 之後重跑 helm install 即可。')
+      return
+    }
+    const existing = readJsonFile(paths.codexHooksFile)
+    if (existing === UNREADABLE) {
+      warnings.push(`${paths.codexHooksFile} 無法解析，未改動它。Codex 的 hook 沒有安裝，請先修好那個檔案再重跑 helm install。`)
+      return
+    }
+    const command = buildHookCommand(paths.helmLive, paths.hookErrorsLog, undefined, nodeBin, 'codex')
+    const result = addHelmCodexHooks(existing, command)
+    if (result.kind === 'refused') {
+      warnings.push(`${paths.codexHooksFile} 的 ${result.reason}，未改動它。Codex 的 hook 沒有安裝，請先修好那個檔案再重跑 helm install。`)
+      return
+    }
+    if (result.kind === 'unchanged') {
+      steps.push(`${paths.codexHooksFile} 的 hook 已經是最新的，未改動`)
+      return
+    }
+    // 規格 §7 的三條規矩，第一條是先備份。與上面 claudeSettings 那一段完全
+    // 同一個判準：只有 helm 還沒碰過的那個狀態值得留，所以已經裝過就不再備份
+    // 一次，否則使用者還原「最近一份備份」會把 helm 一起還原回來。
+    if (existsSync(paths.codexHooksFile) && !hasHelmCodexHook(existing)) {
+      const stamp = new Date(deps.now()).toISOString().replace(/:/g, '-')
+      const backup = join(paths.backupsDir, `codex-hooks-${stamp}.${process.pid}.json`)
+      mkdirSync(paths.backupsDir, { recursive: true })
+      writeBackup(backup, readFileSync(paths.codexHooksFile, 'utf8'))
+      steps.push(`已備份安裝前的 Codex hook 設定到 ${backup}`)
+    }
+    mkdirSync(dirname(paths.codexHooksFile), { recursive: true })
+    writeJsonAtomic(paths.codexHooksFile, result.config)
+    steps.push(`已把 hook 加進 ${paths.codexHooksFile}（其餘設定未動）`)
+    warnings.push('Codex 的 hook 要等下一個 Codex session 啟動才會生效。第一次在某個專案跑時，Codex 會問你是否信任這個目錄。')
+  }, warnings)
 
   // 與兩個 GUI app 一樣獨立處理：LaunchAgents 目錄不可寫時，不能連帶讓
   // 前面已經完成的步驟變成沒回報。
@@ -420,7 +461,7 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
   const steps: string[] = []
   const warnings: string[] = []
 
-  const settings = readSettings(paths.claudeSettings)
+  const settings = readJsonFile(paths.claudeSettings)
   if (settings === UNREADABLE) {
     warnings.push(`${paths.claudeSettings} 無法解析，未改動它。hook 設定可能還留著，請自行檢查。`)
   } else if (hasHelmHook(settings)) {
@@ -433,6 +474,32 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
     steps.push(`已備份解除安裝前的設定到 ${backup}`)
     writeJsonAtomic(paths.claudeSettings, removeHelmHook(settings))
     steps.push(`已從 ${paths.claudeSettings} 移除 hook`)
+  }
+
+  // Codex 的 hooks.json 是使用者的檔案，helm 只拿掉自己那一筆，不刪檔。
+  // `removeHelmCodexHooks` 的 refused 分支代表「看不懂這份設定」，這種情況
+  // 絕不能寫回去。舊版曾經退化成 `{ hooks: {} }` 再無條件寫回磁碟，等於
+  // 把使用者原本的內容整份覆寫掉。
+  if (existsSync(paths.codexHooksFile)) {
+    const existingCodex = readJsonFile(paths.codexHooksFile)
+    if (existingCodex === UNREADABLE) {
+      warnings.push(`${paths.codexHooksFile} 無法解析，未改動它。Codex 的 hook 可能還留著，請自行檢查。`)
+    } else {
+      const removed = removeHelmCodexHooks(existingCodex)
+      if (removed.kind === 'refused') {
+        warnings.push(`${paths.codexHooksFile} 的 ${removed.reason}，未改動它。Codex 的 hook 可能還留著，請自行檢查。`)
+      } else if (hasHelmCodexHook(existingCodex)) {
+        // 與 claudeSettings 那一段同一個理由：uninstall 是會刪東西的那一側，
+        // 所以它也要有一份備份。
+        const stamp = new Date(deps.now()).toISOString().replace(/:/g, '-')
+        const backup = join(paths.backupsDir, `codex-hooks-before-uninstall-${stamp}.${process.pid}.json`)
+        mkdirSync(paths.backupsDir, { recursive: true })
+        writeBackup(backup, readFileSync(paths.codexHooksFile, 'utf8'))
+        steps.push(`已備份解除安裝前的 Codex hook 設定到 ${backup}`)
+        writeJsonAtomic(paths.codexHooksFile, removed.config)
+        steps.push(`已從 ${paths.codexHooksFile} 移除 hook`)
+      }
+    }
   }
 
   const swiftbar = deps.swiftbar ?? defaultSwiftBarDeps()
@@ -589,7 +656,12 @@ function isOurScript(path: string): boolean {
 /** Distinct from `{}` so the caller can refuse rather than clobber. */
 const UNREADABLE = Symbol('unreadable')
 
-function readSettings(file: string): unknown {
+/**
+ * 讀取並解析一份 helm 不擁有的 JSON 設定檔：`claudeSettings` 與
+ * `codexHooksFile` 共用這一份實作。這裡完全不管內容代表什麼，只回答一個
+ * 問題：這份東西解析出來的形狀，能不能安全地拿去合併。
+ */
+function readJsonFile(file: string): unknown {
   if (!existsSync(file)) return {}
   let parsed: unknown
   try {

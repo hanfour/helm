@@ -33,11 +33,13 @@ export function buildHookCommand(
   errorsLog: string,
   recorder: string = recorderPath(),
   nodeBin: string = process.execPath,
+  adapter: 'claude-code' | 'codex' = 'claude-code',
 ): string {
   return [
     `exec ${shellQuote(nodeBin)} --no-warnings ${shellQuote(recorder)}`,
     shellQuote(liveDir),
     shellQuote(errorsLog),
+    shellQuote(adapter),
     `# ${HOOK_MARKER}`,
   ].join(' ')
 }

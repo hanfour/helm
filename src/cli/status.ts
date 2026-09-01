@@ -18,6 +18,7 @@ import { readLiveMarker } from '../reconcile/live.ts'
 import { renderTable } from '../render/table.ts'
 import { attachTaskStatus } from './task-status-of.ts'
 import type { PrefsIO } from '../hook/defaults.ts'
+import type { CodexHooksRead } from '../hook/health.ts'
 import { defaultSwiftBarDeps } from '../hook/swiftbar.ts'
 import { defaultUbersichtDeps } from '../hook/ubersicht.ts'
 import type { BindResult } from '../serve/bind.ts'
@@ -70,7 +71,8 @@ export function collectStatus(
         windowDays: ACTIVITY_WINDOW_DAYS,
         nowMs,
         alwaysInclude,
-      }, defaultCodexDeps(join(paths.helmHome, 'codex-meta.json'))),
+        liveDir: paths.helmLive,
+      }, defaultCodexDeps(join(paths.helmHome, 'codex-meta.json'), paths.helmLive)),
     },
   ])
 
@@ -148,6 +150,9 @@ export function currentPrefs(): {
   serveProbe?: (address: string, port: number) => ProbeResult
   serveBind?: () => BindResult
   hasTailnetAddress?: boolean
+  codexInstalled?: boolean
+  codexHooks?: CodexHooksRead
+  codexMarkerSeen?: boolean
 } {
   if (process.env['HELM_FAKE_HOME'] === undefined) {
     return { swiftbar: defaultSwiftBarDeps(), ubersicht: defaultUbersichtDeps() }
@@ -176,6 +181,20 @@ export function currentPrefs(): {
       nextStep: '這是端對端測試用的假環境，不需要處理',
     }),
     hasTailnetAddress: false,
+    // codexInstalled 的預設探測（`existsSync(paths.codexHome)`）本來就走
+    // currentPaths() 推導出來的路徑，所以已經被 fake home 隔開，不像上面
+    // 幾項是直接讀這台機器的網路介面或 launchd。這裡仍然給安全預設，是為了
+    // 跟其餘欄位一致：往後如果那個探測邏輯改成看機器層級的狀態，這裡不用
+    // 記得同步更新，端對端測試也不會因為 fixture 湊巧帶了一個 .codex
+    // 目錄而跑出不是測試明確設定的結果。
+    codexInstalled: false,
+    // 同樣的理由用在 codexHooks 與 codexMarkerSeen：兩個預設探測函式
+    // （readCodexHooks、anyCodexMarker）也都是走 currentPaths() 推導出來的
+    // 路徑，本來就被 fake home 隔開，這裡給安全預設純粹是為了跟其餘欄位
+    // 一致，並避免端對端測試因為 fixture 湊巧留下 Codex 的檔案而跑出不是
+    // 測試明確設定的結果。
+    codexHooks: { kind: 'none' },
+    codexMarkerSeen: false,
   }
 }
 

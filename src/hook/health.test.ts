@@ -14,6 +14,8 @@ import type { SessionState } from '../types.ts'
 import { fakePrefs, NO_PREFS } from './test-prefs.ts'
 import { installHook } from './install.ts'
 import { tempDir } from '../temp-dir.ts'
+import { addHelmCodexHooks } from './codex-hooks.ts'
+import { buildHookCommand } from './snippet.ts'
 
 const NOW = Date.UTC(2026, 7, 11, 12, 0, 0)
 const DAY = 86_400_000
@@ -96,6 +98,16 @@ const checksOf = (home: string, b = board(), extra: CheckDeps = {}) =>
 
 const find = (checks: readonly Check[], name: string) =>
   checks.find((c) => c.name.includes(name))
+
+/** 一份真的裝好了 helm hook 的 `~/.codex/hooks.json`，用產生它的函式做出來，
+ *  而不是手寫，避免假設定跟真正的形狀走樣。指令本身同理：`hasHelmCodexHook`
+ *  認的是 `buildHookCommand` 寫出來的結構指紋。 */
+const CODEX_CMD = buildHookCommand('/live', '/err.log', '/repo/src/hook/record.mjs', '/bin/node', 'codex')
+const HELM_CODEX_CONFIG = (() => {
+  const r = addHelmCodexHooks({}, CODEX_CMD)
+  if (r.kind === 'refused') throw new Error(`fixture 建構失敗：${r.reason}`)
+  return r.config
+})()
 
 test('hook 未安裝時檢查不通過，並告訴使用者怎麼裝', () => {
   const c = find(checksOf(home(), board()), 'hook')
@@ -704,4 +716,152 @@ test('runChecks 用注入的 serve 依賴，不去問這台機器', () => {
   })
   assert.equal(probed, true, '注入的 probe 沒被呼叫，表示 runChecks 走了真實路徑')
   assert.equal(checks.filter((c) => c.name.includes('serve')).every((c) => c.ok), true)
+})
+
+test('hooks.json 在而且看得到 Codex marker 時是綠的', () => {
+  const c = find(checksOf(home(), board(), {
+    codexHooks: { kind: 'content', config: HELM_CODEX_CONFIG },
+    codexMarkerSeen: true,
+  }), 'Codex hook')
+  assert.equal(c?.ok, true)
+})
+
+test('hooks.json 在但沒有任何 Codex marker 時是紅的，而且列出三種可能', () => {
+  const c = find(checksOf(home(), board(), {
+    codexHooks: { kind: 'content', config: HELM_CODEX_CONFIG },
+    codexMarkerSeen: false,
+  }), 'Codex hook')
+  assert.equal(c?.ok, false)
+  // 這一項的價值全在於它說得出下一步。裝在 Codex 不讀的位置、信任沒完成、
+  // 只用 codex exec，三種情況在檔案層面完全看不出差別。
+  assert.match(c?.detail ?? '', /Codex session/)
+})
+
+test('hooks.json 不在時說沒裝，下一步是 helm install', () => {
+  const c = find(checksOf(home(), board(), {
+    codexHooks: { kind: 'content', config: {} },
+    codexMarkerSeen: false,
+  }), 'Codex hook')
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /helm install/)
+})
+
+test('沒裝 Codex 的機器上不報紅，那不是故障', () => {
+  const c = find(checksOf(home(), board(), {
+    codexHooks: { kind: 'none' },
+    codexMarkerSeen: false,
+  }), 'Codex hook')
+  assert.equal(c?.ok, true)
+  assert.match(c?.detail ?? '', /沒有偵測到 Codex/)
+})
+
+test('hooks.json 讀不到時是紅的，而且下一步不是那個一定會被拒的 install', () => {
+  // 這裡曾經與「沒安裝」塌成同一個答案，於是 doctor 說「跑 helm install」，
+  // 而 install 對同一個檔案回「無法解析，未改動它」：doctor 指的下一步治不
+  // 好它自己指名的病。
+  const h = home()
+  const c = find(checksOf(h, board(), {
+    codexHooks: { kind: 'unreadable' },
+    codexMarkerSeen: false,
+  }), 'Codex hook')
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /hooks\.json/, '要說出是哪一個檔案')
+  assert.match(c?.detail ?? '', /先修好那個檔案/)
+})
+
+/**
+ * 以下幾條不注入 `codexHooks` 與 `codexMarkerSeen`，跑的是真的
+ * `readCodexHooks` 與 `anyCodexMarker`。
+ *
+ * 那兩個函式原本零測試覆蓋：所有 doctor 測試都注入，所以實際跑在使用者機器
+ * 上的那一半沒有守門，而 doctor 的整個價值就在那一半。fixture home 寫在
+ * 暫存目錄，一個位元組都不會碰真實的 ~/.codex 或 ~/.helm。
+ */
+function codexFixture(over: { hooks?: string; marker?: object | null } = {}): string {
+  const h = home()
+  mkdirSync(join(h, '.codex'), { recursive: true })
+  if (over.hooks !== undefined) writeFileSync(join(h, '.codex', 'hooks.json'), over.hooks)
+  if (over.marker !== undefined && over.marker !== null) {
+    mkdirSync(join(h, '.helm', 'live'), { recursive: true })
+    writeFileSync(join(h, '.helm', 'live', 'x.json'), JSON.stringify(over.marker))
+  }
+  return h
+}
+
+const realCodexCheck = (h: string) => find(checksOf(h, board()), 'Codex hook')
+
+test('真的讀檔：hooks.json 裝好了而且有 codex marker 時是綠的', () => {
+  const h = codexFixture({
+    hooks: JSON.stringify(HELM_CODEX_CONFIG),
+    marker: { sessionId: 's', ts: 0, toolName: 'Bash', summary: 'x', adapter: 'codex' },
+  })
+  const c = realCodexCheck(h)
+  assert.equal(c?.ok, true, c?.detail)
+})
+
+test('真的讀檔：marker 是別家寫的就不算數', () => {
+  const h = codexFixture({
+    hooks: JSON.stringify(HELM_CODEX_CONFIG),
+    marker: { sessionId: 's', ts: 0, toolName: 'Bash', summary: 'x', adapter: 'claude-code' },
+  })
+  const c = realCodexCheck(h)
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /Codex session/)
+})
+
+test('真的讀檔：有 ~/.codex 但還沒有 hooks.json 時說沒裝', () => {
+  const c = realCodexCheck(codexFixture())
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /helm install/)
+})
+
+test('真的讀檔：沒有 ~/.codex 時這一項不適用', () => {
+  const c = realCodexCheck(home())
+  assert.equal(c?.ok, true)
+  assert.match(c?.detail ?? '', /沒有偵測到 Codex/)
+})
+
+test('真的讀檔：hooks.json 是壞掉的 JSON 時報紅，不說「沒安裝」', () => {
+  const c = realCodexCheck(codexFixture({ hooks: '{ 這不是 JSON' }))
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /先修好那個檔案/)
+})
+
+test('真的讀檔：hooks.json 的內容剛好是 null 時不能報綠', () => {
+  // `JSON.parse('null')` 回 null，而 null 曾經是「沒裝 Codex」的代表值，
+  // 於是一個壞掉的檔案拿到了一句「這一項不適用」的綠燈。
+  const c = realCodexCheck(codexFixture({ hooks: 'null' }))
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /先修好那個檔案/)
+})
+
+test('真的讀檔：hooks.json 是陣列時也報紅，install 同樣合不進去', () => {
+  const c = realCodexCheck(codexFixture({ hooks: '[]' }))
+  assert.equal(c?.ok, false)
+  assert.match(c?.detail ?? '', /先修好那個檔案/)
+})
+
+test('真的讀檔：hooks.json 讀不到（權限）時報紅', () => {
+  const h = codexFixture({ hooks: JSON.stringify(HELM_CODEX_CONFIG) })
+  const file = join(h, '.codex', 'hooks.json')
+  chmodSync(file, 0o000)
+  try {
+    const c = realCodexCheck(h)
+    assert.equal(c?.ok, false)
+    assert.match(c?.detail ?? '', /先修好那個檔案/)
+  } finally {
+    chmodSync(file, 0o600)
+  }
+})
+
+test('真的讀檔：~/.helm/live 底下有壞掉的 marker 檔也不會炸掉這一項', () => {
+  const h = codexFixture({ hooks: JSON.stringify(HELM_CODEX_CONFIG) })
+  mkdirSync(join(h, '.helm', 'live'), { recursive: true })
+  writeFileSync(join(h, '.helm', 'live', 'broken.json'), '{ 壞了')
+  writeFileSync(
+    join(h, '.helm', 'live', 'good.json'),
+    JSON.stringify({ sessionId: 's', ts: 0, toolName: 'Bash', summary: 'x', adapter: 'codex' }),
+  )
+  const c = realCodexCheck(h)
+  assert.equal(c?.ok, true, c?.detail)
 })
