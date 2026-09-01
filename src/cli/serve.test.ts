@@ -9,6 +9,7 @@ import { API_PATH } from '../serve/config.ts'
 import { spawnPrRefresh } from '../remote/spawn.ts'
 import { resolvePaths } from '../paths.ts'
 import type { Board } from '../board.ts'
+import type { SessionState } from '../types.ts'
 
 function tmp(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync('/private/var/tmp/helm-serve-')
@@ -18,6 +19,87 @@ function tmp(t: { after: (fn: () => void) => void }): string {
 
 const BOARD: Board = {
   projects: [], invalid: 0, prefsHealth: 'ok', adapterFailures: [], prs: [], prDegraded: null,
+}
+
+/**
+ * 一份每個維度都不一樣的 board，給規格 §12 那條交叉比對用。
+ *
+ * 每個欄位都給不同的值：兩個 session 的 lifecycle、confidence、nativeStatus、
+ * origin、updatedAt、live 與 taskStatus 全部不同。都填同一個值的話，一份手抄
+ * 的組裝把欄位對錯了照樣會深等成功，那條測試就等於沒測。
+ */
+function session(over: Partial<SessionState> = {}): SessionState {
+  return {
+    adapterId: 'claude-code',
+    sessionId: 'abc-123',
+    cwd: '/Users/someone/work/proj',
+    pid: 4242,
+    procStart: 'Mon Aug 31 10:00:00 2026',
+    startedAt: 1_000,
+    updatedAt: 2_000,
+    nativeStatus: 'busy',
+    kind: 'interactive',
+    name: 'proj-01',
+    origin: 'interactive',
+    transcriptPath: '/Users/someone/.claude/projects/x/abc-123.jsonl',
+    transcriptMtimeMs: 2_100,
+    idleSince: null,
+    lifecycle: 'running',
+    lifecycleConfidence: 'high',
+    live: {
+      sessionId: 'abc-123', ts: 1_900, toolName: 'Bash', summary: 'npm test',
+      adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '', degraded: false,
+    },
+    taskStatus: 'in_progress',
+    ...over,
+  }
+}
+
+const RICH_BOARD: Board = {
+  projects: [
+    {
+      path: '/Users/someone/work/proj',
+      name: 'proj',
+      pinned: true,
+      lastActivityMs: 2_500,
+      aggregateStatus: 'busy',
+      sessionCount: 1,
+      sessions: [session()],
+    },
+    {
+      path: '/Users/someone/work/other',
+      name: 'other',
+      pinned: false,
+      lastActivityMs: 3_500,
+      aggregateStatus: null,
+      sessionCount: 1,
+      sessions: [session({
+        sessionId: 'def-456',
+        cwd: '/Users/someone/work/other',
+        pid: null,
+        name: '',
+        origin: 'programmatic',
+        nativeStatus: 'idle',
+        updatedAt: 3_400,
+        lifecycle: 'crashed',
+        lifecycleConfidence: 'low',
+        live: null,
+        taskStatus: null,
+      })],
+    },
+  ],
+  invalid: 3,
+  prefsHealth: 'quarantined',
+  adapterFailures: ['codex: EACCES'],
+  prs: [],
+  prDegraded: null,
+}
+
+/** 兩條路由各自呼叫一次 `Date.now()`，那個欄位本來就不會相等。 */
+function withoutGeneratedAt(payload: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...payload }
+  delete copy['generatedAt']
+  return copy
 }
 
 function capture(): { out: string[]; err: string[] } {
@@ -293,6 +375,29 @@ test('設定檔裡的機器會被問，結果出現在 /api/fleet', async (t) =>
   assert.equal(body?.machines[1]?.name, 'mac-mini')
   assert.equal(body?.machines[1]?.state, 'unreachable')
   assert.equal(body?.machines[1]?.error, '連不上')
+})
+
+test('/api/fleet 裡本機那一組與 /api/sessions 回的是同一份，不是第二份手抄的組裝', async (t) => {
+  // 規格 §12 指名的交叉比對。`widget.ts` 手抄了一份 `statusOf` 而吃過虧，
+  // 這一輪不能再生出第二份組裝：兩條路由都必須走同一個 `toPayload`。
+  const base = await startFleetServe(t, tmp(t), { board: () => RICH_BOARD })
+  const fleet = await (await fetch(`${base}/api/fleet`)).json() as {
+    machines: Array<{ self: boolean; payload: Record<string, unknown> | null }>
+  }
+  const sessions = await (await fetch(`${base}${API_PATH}`)).json() as Record<string, unknown>
+
+  const mine = fleet.machines[0]
+  assert.equal(mine?.self, true)
+  const payload = mine?.payload
+  assert.notEqual(payload, null)
+  if (payload === null || payload === undefined) return
+
+  // 兩份都是空的一樣會深等，所以先確定裡面真的有東西可比。
+  assert.equal((payload['projects'] as unknown[]).length, 2)
+  assert.deepEqual(payload['projects'], sessions['projects'])
+  // `generatedAt` 以外的每個欄位也必須一致：adapterFailures、invalid 與
+  // prefsHealth 同樣是「這台機器的狀態」，抄漏一個就會兩邊說不同的話。
+  assert.deepEqual(withoutGeneratedAt(payload), withoutGeneratedAt(sessions))
 })
 
 test('設定檔壞掉時原因出現在 /api/fleet，本機那一組仍然在', async (t) => {
