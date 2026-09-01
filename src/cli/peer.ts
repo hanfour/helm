@@ -207,11 +207,13 @@ function backupThenWrite(
       write(`已備份原本的設定到 ${backup}\n`)
     } catch (err) {
       writeErr(`備份失敗，這次不動設定：${err instanceof Error ? err.message : String(err)}\n`)
+      writeErr(`下一步：檢查 ${paths.backupsDir} 的權限與剩餘空間。備份沒有成功，設定完全沒有被動過，修好之後重跑一次是安全的。\n`)
       return false
     }
   }
   if (!writePeers(paths.peersFile, peers)) {
     writeErr(`寫不進 ${paths.peersFile}，設定沒有改到。\n`)
+    writeErr(`下一步：檢查 ${paths.helmHome} 的權限與剩餘空間。寫入是先寫暫存檔再改名，失敗時暫存檔會被清掉，原本的設定還在。\n`)
     return false
   }
   return true
