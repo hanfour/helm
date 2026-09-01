@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePaths } from '../paths.ts'
-import { APP_PROCESS_PATTERNS, runChecks, serveChecks, sweepStaleLive, type Check } from './health.ts'
+import {
+  APP_PROCESS_PATTERNS, peerChecks, runChecks, serveChecks, sweepStaleLive, type Check,
+} from './health.ts'
 import type { CheckDeps } from './health.ts'
 import type { Board } from '../board.ts'
 import type { SessionState } from '../types.ts'
@@ -93,6 +95,9 @@ const checksOf = (home: string, b = board(), extra: CheckDeps = {}) =>
     serveAgentLoaded: false,
     serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
     serveBind: () => ({ kind: 'failed' as const, reason: '測試不讀真的網路介面', nextStep: '無' }),
+    // 與 serveProbe 同一個理由：不注入的話，既有的每一條測試都會拿使用者
+    // 設定檔裡的位址去打真的網路。
+    peerProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),
     ...extra,
   })
 
@@ -864,4 +869,80 @@ test('真的讀檔：~/.helm/live 底下有壞掉的 marker 檔也不會炸掉�
   )
   const c = realCodexCheck(h)
   assert.equal(c?.ok, true, c?.detail)
+})
+
+test('沒有設定其他機器時是綠的，而且說得出怎麼加', () => {
+  const checks = peerChecks({
+    read: { kind: 'ok', peers: [] },
+    file: '/tmp/does-not-matter/peers.json',
+    probe: () => ({ kind: 'ok' }),
+  })
+  assert.equal(checks.length, 1)
+  assert.equal(checks[0]?.ok, true)
+  assert.match(checks[0]?.detail ?? '', /helm peer add/)
+})
+
+test('設定檔讀不動時是紅的，說得出原因與下一步', () => {
+  const checks = peerChecks({
+    read: { kind: 'invalid', reason: '第 1 筆的 address：不是 100.64.0.0/10 範圍內的 IPv4 位址' },
+    file: '/x/peers.json',
+    probe: () => ({ kind: 'ok' }),
+  })
+  assert.equal(checks[0]?.ok, false)
+  assert.match(checks[0]?.detail ?? '', /第 1 筆/)
+  assert.match(checks[0]?.detail ?? '', /helm peer add/)
+})
+
+test('每台各一項，通的是綠的', () => {
+  const checks = peerChecks({
+    read: { kind: 'ok', peers: [{ name: 'mac-mini', address: '100.64.0.1' }] },
+    file: '/x/peers.json',
+    probe: () => ({ kind: 'ok' }),
+  })
+  assert.equal(checks.length, 1)
+  assert.equal(checks[0]?.ok, true)
+  assert.match(checks[0]?.name ?? '', /mac-mini/)
+})
+
+test('打不通的機器是紅的，而且說得出位址變了要怎麼辦', () => {
+  const checks = peerChecks({
+    read: { kind: 'ok', peers: [{ name: 'mac-mini', address: '100.64.0.1' }] },
+    file: '/x/peers.json',
+    probe: () => ({ kind: 'failed', reason: '連不上 http://100.64.0.1:7391/api/sessions' }),
+  })
+  assert.equal(checks[0]?.ok, false)
+  assert.match(checks[0]?.detail ?? '', /連不上/)
+  assert.match(checks[0]?.detail ?? '', /helm peer add/)
+})
+
+test('兩台就兩項', () => {
+  const checks = peerChecks({
+    read: { kind: 'ok', peers: [
+      { name: 'a', address: '100.64.0.1' },
+      { name: 'b', address: '100.64.0.2' },
+    ] },
+    file: '/x/peers.json',
+    probe: (address) => (address === '100.64.0.1' ? { kind: 'ok' } : { kind: 'failed', reason: '連不上' }),
+  })
+  assert.deepEqual(checks.map((c) => c.ok), [true, false])
+})
+
+test('runChecks 帶得出這幾項，而且不碰真實的網路', () => {
+  // 沒有注入的話這條會真的去打使用者機器上設定的那些位址。
+  const checks = checksOf(tempDir('helm-peer-checks-'), board(), {
+    peers: { kind: 'ok', peers: [{ name: 'mac-mini', address: '100.64.0.1' }] },
+    peerProbe: () => ({ kind: 'failed' as const, reason: '連不上' }),
+  })
+  assert.ok(checks.some((c) => c.name.includes('mac-mini')))
+})
+
+test('沒有 peers.json 時不會去打任何位址', () => {
+  // 空的 home 底下沒有那個檔案，`readPeers` 回空清單。這條守的是
+  // 「helm 不會在使用者沒設定過的情況下主動連出去」。
+  let called = 0
+  const checks = checksOf(tempDir('helm-peer-none-'), board(), {
+    peerProbe: () => { called += 1; return { kind: 'ok' as const } },
+  })
+  assert.equal(called, 0)
+  assert.ok(checks.some((c) => c.name === '其他機器' && c.ok))
 })

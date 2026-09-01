@@ -22,6 +22,7 @@ import { probeServe, type ProbeResult } from '../serve/probe.ts'
 import { resolveBindAddress, type BindResult } from '../serve/bind.ts'
 import { readServeRecord, type ServeRecord } from '../serve/record.ts'
 import { HELM_SERVE_PORT } from '../serve/config.ts'
+import { readPeers, type PeersRead } from '../serve/peers.ts'
 
 const ORPHAN_MAX_AGE_MS = 30 * 86_400_000
 const ERROR_TAIL_LINES = 5
@@ -70,6 +71,13 @@ export interface CheckDeps {
   codexHooks?: CodexHooksRead
   /** ~/.helm/live 裡有沒有任何一個 adapter 是 codex 的 marker。 */
   codexMarkerSeen?: boolean
+  /**
+   * `~/.helm/peers.json` 讀出來的結果。注入的理由與 `*Installed` 相同：
+   * 讀真實家目錄會讓這條檢查隨機器狀態時綠時紅。
+   */
+  peers?: PeersRead
+  /** 打一台 peer。不注入的話測試會真的去打使用者設定的那些位址。 */
+  peerProbe?: (address: string) => ProbeResult
 }
 
 /**
@@ -143,6 +151,11 @@ export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}):
       deps.codexMarkerSeen ?? anyCodexMarker(paths),
       paths.codexHooksFile,
     ),
+    ...peerChecks({
+      read: deps.peers ?? readPeers(paths.peersFile),
+      file: paths.peersFile,
+      probe: deps.peerProbe ?? ((address) => probeServe(address, HELM_SERVE_PORT)),
+    }),
   ]
 }
 
@@ -209,6 +222,46 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
   }
 
   return [agent, reachable, addrCheck, info]
+}
+
+export interface PeerCheckDeps {
+  read: PeersRead
+  file: string
+  probe: (address: string) => ProbeResult
+}
+
+/**
+ * 其他機器的檢查。每台實際打一次，那是唯一能證明它可用的方式。
+ *
+ * 「設定裡有這台」與「這台答得出來」是兩件事：位址變了、那台的 helm serve
+ * 沒起來、機器睡著，三種情況設定檔看起來都一模一樣。
+ */
+export function peerChecks(deps: PeerCheckDeps): Check[] {
+  if (deps.read.kind === 'invalid') {
+    return [{
+      name: '其他機器的清單',
+      ok: false,
+      detail: `${deps.file} 讀不動：${deps.read.reason}。修好那個檔案，或砍掉它重新跑 helm peer add。`,
+    }]
+  }
+  if (deps.read.peers.length === 0) {
+    // 沒設定過不是壞掉。這一項綠著，但要說得出怎麼開始。
+    return [{
+      name: '其他機器',
+      ok: true,
+      detail: '沒有設定。要把另一台合進來的話：在那台裝好 helm 並跑 helm serve，然後在這裡跑 helm peer add <它的位址>。',
+    }]
+  }
+  return deps.read.peers.map((peer) => {
+    const result = deps.probe(peer.address)
+    return {
+      name: `其他機器：${peer.name}`,
+      ok: result.kind === 'ok',
+      detail: result.kind === 'ok'
+        ? `${peer.address} 通`
+        : `${result.reason}。確認那台機器醒著、helm serve 在跑；位址變了的話跑一次 helm peer add 重新加。`,
+    }
+  })
 }
 
 /**
