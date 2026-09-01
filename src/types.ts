@@ -60,6 +60,19 @@ export interface LiveMarker {
   ts: number
   toolName: string
   summary: string
+  /** 哪一家 CLI 寫的。舊的 marker 沒有這個欄位，讀取端補 'claude-code'。 */
+  adapter: 'claude-code' | 'codex'
+  /**
+   * `running` 是工具呼叫前寫的，`stopped` 是一個 turn 結束時寫的。
+   *
+   * Codex 的 Stop 事件是 turn 結束不是 session 結束（規格 §2.8），所以
+   * `stopped` 的意思是「這一輪跑完了、在等你」，不是「這個 session 收了」。
+   */
+  kind: 'running' | 'stopped'
+  /** Codex 直接給的 rollout 路徑。Claude Code 沒有，是空字串。 */
+  transcriptPath: string
+  /** Stop 事件帶的最後一則回覆。其餘情況是空字串。 */
+  lastMessage: string
   /**
    * The file was there but its body could not be used. The timestamp still
    * holds — it comes from the file's mtime — so crash detection is unaffected;

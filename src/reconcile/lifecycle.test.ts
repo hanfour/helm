@@ -9,7 +9,11 @@ const PS_MATCHING = fmtLocal(new Date(Date.UTC(2026, 7, 6, 6, 16, 12)))
 const PS_OTHER = fmtLocal(new Date(Date.UTC(2026, 7, 6, 9, 30, 0)))
 
 const marker = (ts: number): LiveMarker =>
-  ({ sessionId: 's', ts, toolName: 'Bash', summary: 'git status', degraded: false })
+  ({
+    sessionId: 's', ts, toolName: 'Bash', summary: 'git status',
+    adapter: 'claude-code', kind: 'running', transcriptPath: '', lastMessage: '',
+    degraded: false,
+  })
 
 const DAY = Date.UTC(2026, 7, 12, 12, 0, 0)
 
