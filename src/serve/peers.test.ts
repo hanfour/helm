@@ -81,6 +81,16 @@ test('寫出來的檔案只有自己讀得到', () => {
   assert.equal(statSync(file).mode & 0o777, 0o600)
 })
 
+test('目錄建不起來時回 false，不是往上丟例外', () => {
+  // 呼叫端（`helm peer add`）備好了一句「檢查 ~/.helm 的權限與剩餘空間」，
+  // 這裡丟例外的話那句話永遠印不出來，使用者看到的是一個 stack trace。
+  const dir = tempDir('helm-peers-')
+  const blocker = join(dir, 'helm')
+  // 拿一個普通檔案當目錄用：mkdirSync 會丟 ENOTDIR。
+  writeFileSync(blocker, 'not a directory', 'utf8')
+  assert.equal(writePeers(join(blocker, 'peers.json'), [{ name: 'm', address: '100.64.0.1' }]), false)
+})
+
 test('寫入不留下臨時檔', () => {
   const dir = tempDir('helm-peers-')
   const file = join(dir, 'peers.json')

@@ -59,16 +59,26 @@ export function readPeers(file: string): PeersRead {
 
 /** 回傳有沒有寫成功。靜默失敗會讓使用者以為機器加進去了。 */
 export function writePeers(file: string, peers: readonly PeerEntry[]): boolean {
-  mkdirSync(dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`
   try {
+    // 建目錄也要在 try 裡面。放在外面的話，`~/.helm` 建不起來時這個函式是
+    // 往上丟例外而不是回 false，呼叫端那句「檢查 ~/.helm 的權限與剩餘空間」
+    // 就永遠印不出來。
+    mkdirSync(dirname(file), { recursive: true })
     // 0600：這個檔案記著使用者其他機器的 tailnet 位址，而 ~/.helm 是
     // 世界可讀的。與隔壁 `remote/cache.ts` 的 PR 快取同一個理由。
     writeFileSync(temp, `${JSON.stringify({ peers }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     renameSync(temp, file)
     return true
   } catch {
-    rmSync(temp, { force: true })
+    // 清暫存檔自己也可能失敗（路徑上有一段根本不是目錄時 `force` 擋不掉
+    // ENOTDIR），而那不該把一次寫入失敗變成往上丟的例外：呼叫端要的是 false
+    // 加上它自己準備好的下一步。清不掉的那個檔案在這種情況下也根本沒被建出來。
+    try {
+      rmSync(temp, { force: true })
+    } catch {
+      // 沒有別的可做，寫入失敗本身已經由回傳值說出去了。
+    }
     return false
   }
 }
