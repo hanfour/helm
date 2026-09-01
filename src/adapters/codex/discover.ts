@@ -94,26 +94,40 @@ export function discoverCodex(opts: CodexOptions, deps: CodexDeps): CodexResult 
     else group.files.push(file)
   }
 
+  // 會出現在看板上的那些，marker 也在這一步讀。marker 必須在問行程表之前就
+  // 讀到，因為「要不要問行程表」的判斷把它算進去了（見下面 `recent`）。
+  // 讀取的次數與過濾之前完全相同：每個留下來的 session 各一次。
+  const entries = [...groups.entries()].flatMap(([sessionId, { cwd, isExec, files: group }]) => {
+    const newest = newestOf(group)
+    // The window was widened above so pinned projects could survive the scan;
+    // everything else outside it is dropped here, where the cwd is known.
+    if (newest.mtimeMs < sinceMs && !always.has(cwd)) return []
+    // 兩層判定的第一層。marker 是被告知的事實，推論是猜的，能問就不要猜。
+    return [{
+      sessionId, cwd, isExec, group, newest,
+      marker: usableMarker(deps.readLive(sessionId), opts.nowMs),
+    }]
+  })
+
   // Only sessions written to within the abandon window can be running, so
   // there is nothing to ask the process table about unless one exists. That
   // saves the 35.7 ms `pgrep` costs even when no Codex is running — 18% of the
   // budget — and it is also the correct reading: a session last touched six
   // days ago does not become "running" because some *other* codex now happens
   // to be in the same directory.
-  const recent = [...groups.values()].some(
-    ({ files: group }) => opts.nowMs - newestOf(group).mtimeMs <= CODEX_ABANDON_MS,
+  //
+  // 一個新鮮的 marker 同樣算「最近有動靜」。marker 的時刻可以比 rollout 的
+  // mtime 新（`Stop` 寫在最後一次寫檔之後），所以有 marker 而 mtime 剛好落在
+  // 窗口外是做得到的；少了這一項，`trustedMarker` 會因為「我們根本沒去問行程
+  // 表」而否決掉每一個那樣的 marker。
+  const recent = entries.some(
+    (e) => opts.nowMs - e.newest.mtimeMs <= CODEX_ABANDON_MS || e.marker !== null,
   )
   const liveCwds = recent ? deps.liveCwds() : new Set<string>()
-  const sessions = [...groups.entries()].flatMap(([sessionId, { cwd, isExec, files: group }]): SessionState[] => {
-    const newest = newestOf(group)
+  const sessions = entries.map(({ sessionId, cwd, isExec, group, newest, marker }): SessionState => {
     const updatedAt = newest.mtimeMs
-    // The window was widened above so pinned projects could survive the scan;
-    // everything else outside it is dropped here, where the cwd is known.
-    if (updatedAt < sinceMs && !always.has(cwd)) return []
-
-    // 兩層判定的第一層。marker 是被告知的事實，推論是猜的，能問就不要猜。
-    const live = usableMarker(deps.readLive(sessionId), opts.nowMs)
     const cwdHasProcess = matchesLive(liveCwds, cwd)
+    const live = trustedMarker(marker, cwdHasProcess)
     const verdict = live === null
       ? decideCodexLifecycle({
           cwdHasProcess,
@@ -129,7 +143,7 @@ export function discoverCodex(opts: CodexOptions, deps: CodexDeps): CodexResult 
       // 有 marker 就是有 hook 在回報，而 hook 只在 session 活著時寫得出東西。
       // running 與 stopped 都表示這個 session 還在，差別在它此刻忙不忙。
       : { lifecycle: 'running' as const, confidence: 'high' as const }
-    return [{
+    return {
       adapterId: CODEX_ADAPTER_ID,
       sessionId,
       cwd,
@@ -158,7 +172,7 @@ export function discoverCodex(opts: CodexOptions, deps: CodexDeps): CodexResult 
       // adapter 產不出這個值（它來自簡報快取），所以一律填 null，由
       // attachTaskStatus 在 collectStatus 裡補上。
       taskStatus: null,
-    }]
+    }
   })
 
   deps.flush()
@@ -198,4 +212,22 @@ function usableMarker(marker: LiveMarker | null, nowMs: number): LiveMarker | nu
   if (marker === null || marker.degraded) return null
   if (marker.adapter !== 'codex') return null
   return Math.max(0, nowMs - marker.ts) <= CODEX_ABANDON_MS ? marker : null
+}
+
+/**
+ * 這個 marker 能不能蓋過推論那一層（規格 §4）。
+ *
+ * `stopped` 額外要求那個 cwd 底下真的有 codex 行程。`Stop` 是一個 turn 結束
+ * 不是 session 結束，而 `SessionEnd` 不觸發（規格 §2.8），所以「跑完之後就把
+ * 視窗關掉」會留下一個新鮮的 stopped marker，而 helm 會用高信心說它還開著在
+ * 等你，最長 30 分鐘。行程表這個負向訊號是現成的、上面已經算好的：那個 cwd
+ * 底下一個 codex 都沒有，這個 session 就一定不在跑。不宣稱勝過宣稱錯。
+ *
+ * `running` 不加這個條件。那種 marker 說的是「此刻正在跑某個工具」，它與
+ * 「這個 session 被 kill 了」的分辨已經由窗口（`usableMarker`）在管，而這一輪
+ * 審查裁決的範圍只到 stopped。
+ */
+function trustedMarker(marker: LiveMarker | null, cwdHasProcess: boolean): LiveMarker | null {
+  if (marker === null) return null
+  return marker.kind === 'stopped' && !cwdHasProcess ? null : marker
 }

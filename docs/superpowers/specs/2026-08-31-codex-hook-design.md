@@ -112,10 +112,17 @@ Codex 認得這個事件名稱（把 `session_end:0:0` 寫進了 `hooks.state`�
 | 情況 | 用什麼 | 信心 |
 |---|---|---|
 | 有 PreToolUse marker 且在窗口內 | marker | 高 |
-| 有 Stop marker | marker | 高 |
+| 有 Stop marker 且那個 cwd 底下有 codex 行程 | marker | 高 |
+| 有 Stop marker 但那個 cwd 底下沒有任何 codex 行程 | 現有的 cwd 比對加 mtime 推論 | 低 |
 | 兩者都沒有 | 現有的 cwd 比對加 mtime 推論 | 低 |
 
-三種情況都會存在，而且會長期存在：裝 hook 之前的 session、程式跑的 session（§2.4）、以及使用者選擇不裝。所以低信心那一層不能拆掉，`◍` 那個字符也不能退休，只是不再是唯一的可能。
+Stop marker 那一條為什麼要行程表背書：`Stop` 是一個 turn 結束不是 session 結束，而 `SessionEnd` 不觸發（§2.8），所以「跑完之後把視窗關掉」會留下一份新鮮的 stopped marker。只看 marker 的話，helm 會在那之後用**高信心**說它還開著在等你，最長 30 分鐘（窗口長度）。而 `pgrep` 這個負向訊號是現成的、推論那一層本來就算好的：那個 cwd 底下一個 codex 都沒有，這個 session 就一定不在跑。這個專案的立場是不宣稱勝過宣稱錯，所以這裡用它。
+
+`PreToolUse` 那一條不加同樣的條件。它說的是「此刻正在跑某個工具」，而一個剛啟動或剛換過 cwd 的行程會讓 `pgrep` 這一側先答不出來；分辨「這個 session 被 kill 了」靠的是 marker 的窗口。
+
+被否決的 stopped marker 是整列退回推論層，不是只換掉信心：`live`、`nativeStatus`、`idleSince` 一併回到 null，結果與這一輪改動之前逐項相同。這一條的成本是每個「有新鮮 marker」的輪詢都會去問一次行程表，即使所有 rollout 的 mtime 都落在窗口外。
+
+四種情況都會存在，而且會長期存在：裝 hook 之前的 session、程式跑的 session（§2.4）、以及使用者選擇不裝。所以低信心那一層不能拆掉，`◍` 那個字符也不能退休，只是不再是唯一的可能。
 
 這與 Claude Code 那邊「transcript 為主、registry 補上還活著嗎」是同一個形狀：兩個來源各自回答自己能回答的，誰都不假裝知道對方的部分。
 

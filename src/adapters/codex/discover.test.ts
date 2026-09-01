@@ -306,10 +306,11 @@ test('有 running 的 marker 時是高信心的執行中，而且 nativeStatus �
   assert.equal(s?.live?.summary, 'npm test')
 })
 
-test('有 stopped 的 marker 時仍然是執行中，但 nativeStatus 是 idle', () => {
+test('有 stopped 的 marker 而且那個 cwd 底下有 codex 時仍然是執行中，nativeStatus 是 idle', () => {
   // Codex 的 Stop 是一個 turn 結束不是 session 結束（規格 §2.8）：那個
   // session 還開著，只是在等使用者。
   const { sessions } = run({
+    liveCwds: () => new Set(['/p/a']),
     readLive: () => marker({ kind: 'stopped', lastMessage: '做完了', ts: NOW - 1_000 }),
   })
   const s = sessions[0]
@@ -320,8 +321,79 @@ test('有 stopped 的 marker 時仍然是執行中，但 nativeStatus 是 idle',
 
 test('stopped 的 marker 填得出 idleSince，那是 done 狀態的依據', () => {
   const stoppedAt = NOW - 5_000
-  const { sessions } = run({ readLive: () => marker({ kind: 'stopped', ts: stoppedAt }) })
+  const { sessions } = run({
+    liveCwds: () => new Set(['/p/a']),
+    readLive: () => marker({ kind: 'stopped', ts: stoppedAt }),
+  })
   assert.equal(sessions[0]?.idleSince, stoppedAt)
+})
+
+test('stopped 的 marker 在那個 cwd 一個 codex 都沒有時不採信，退回推論層', () => {
+  // 使用者的 turn 跑完（寫下 Stop marker），三十秒後把那個 Codex 視窗關掉。
+  // SessionEnd 不觸發（規格 §2.8），所以那份 marker 會新鮮 30 分鐘，而 helm
+  // 會用高信心說它還開著在等你。行程表這個負向訊號是現成的：那個 cwd 底下
+  // 一個 codex 都沒有，這個 session 就一定不在跑。
+  const { sessions } = run({
+    liveCwds: () => new Set<string>(),
+    ending: () => 'finished',
+    readLive: () => marker({ kind: 'stopped', ts: NOW - 30_000 }),
+  })
+  const s = sessions[0]
+  assert.equal(s?.lifecycleConfidence, 'low')
+  assert.equal(s?.lifecycle, 'ended_clean', '退回推論層之後與這次改動之前逐項相同')
+  assert.equal(s?.live, null)
+  assert.equal(s?.nativeStatus, null)
+  assert.equal(s?.idleSince, null, '沒有要宣稱它跑完在等你，就不能填 done 的依據')
+})
+
+test('running 的 marker 不需要行程表背書', () => {
+  // 那種 marker 說的是「此刻正在跑某個工具」，而 pgrep 會輸給一個剛啟動或
+  // 剛換過 cwd 的行程。窗口（CODEX_ABANDON_MS）已經在管它會不會過期。
+  const { sessions } = run({
+    liveCwds: () => new Set<string>(),
+    readLive: () => marker({ kind: 'running', ts: NOW - 1_000 }),
+  })
+  const s = sessions[0]
+  assert.equal(s?.lifecycle, 'running')
+  assert.equal(s?.lifecycleConfidence, 'high')
+})
+
+test('有新鮮 marker 但 mtime 落在窗口外時，仍然會去問行程表', () => {
+  // 這是「stopped 要行程表背書」的陷阱：`recent` 只看 mtime 的話，一個
+  // 「marker 比最後一次寫檔還新」的 session 會因為我們根本沒問行程表而被
+  // 否決，等於每個那樣的 marker 都被判死。
+  let queried = 0
+  const { sessions } = run({
+    scan: () => ({ files: [file({ rolloutId: 'r1', mtimeMs: NOW - CODEX_ABANDON_MS - 60_000 })], unreadable: [] }),
+    liveCwds: () => { queried++; return new Set(['/p/a']) },
+    readLive: () => marker({ kind: 'stopped', ts: NOW - 1_000 }),
+  })
+  assert.equal(queried, 1, '有新鮮 marker 就要去問行程表')
+  const s = sessions[0]
+  assert.equal(s?.lifecycle, 'running')
+  assert.equal(s?.lifecycleConfidence, 'high')
+})
+
+test('完全沒有 marker 時，行程表照舊只在有新鮮活動時才問', () => {
+  // 上一條加進去的條件不能把省下 35.7 ms 那個行為弄丟。
+  let queried = 0
+  run({
+    scan: () => ({ files: [file({ rolloutId: 'r1', mtimeMs: NOW - 5 * 3600_000 })], unreadable: [] }),
+    liveCwds: () => { queried++; return new Set<string>() },
+    readLive: () => null,
+  })
+  assert.equal(queried, 0)
+})
+
+test('marker 太舊時不會害我們多問一次行程表', () => {
+  // 過期的 marker 在 usableMarker 就被擋掉，所以它不算「最近有動靜」。
+  let queried = 0
+  run({
+    scan: () => ({ files: [file({ rolloutId: 'r1', mtimeMs: NOW - 5 * 3600_000 })], unreadable: [] }),
+    liveCwds: () => { queried++; return new Set<string>() },
+    readLive: () => marker({ kind: 'stopped', ts: NOW - CODEX_ABANDON_MS - 1 }),
+  })
+  assert.equal(queried, 0)
 })
 
 test('running 的 marker 不填 idleSince，它還沒閒下來', () => {
