@@ -205,7 +205,12 @@ hook 本身用真實檔案測，fixture 寫到 `/private/var/tmp`。payload 的�
 | 4 | session 結束的事件 | `SessionEnd` 不觸發 | §4 的中斷判定維持現有推論 |
 | 5 | hook 的延遲 | 中位 15.5 ms | §10 |
 
-第三項的細節：一個全新專案第一次跑 `codex` 時，Codex 會問使用者是否信任。使用者確認之後，`~/.codex/hooks.json` 的四個事件全部被自動記進 `hooks.state`，帶 `trusted_hash`，沒有另外針對 hook 再問一次。
+第三項的細節分兩種情況，量測時只看到第一種，合併前的驗收才看到第二種：
+
+- **全新、沒被信任過的專案**：第一次跑 `codex` 時 Codex 問的是目錄信任。使用者確認之後，`~/.codex/hooks.json` 的事件全部被自動記進 `hooks.state` 帶 `trusted_hash`，沒有再針對 hook 問一次。
+- **已經信任過的專案，而 hook 是新的或改過的**：Codex 會另外問一次，提示是「Hooks need review / N hooks are new or changed / Hooks can run outside the sandbox after you trust them」，三個選項是「Review hooks」「Trust all and continue」「Continue without trusting (hooks won't run)」。
+
+第二種才是 helm 使用者的常態：他們的專案早就信任過了，而 helm 剛寫進一份新的 hook。`install` 的輸出必須說出這件事，包括第三個選項會讓 hook 靜默不執行。
 
 ## 13. 已知限制
 

@@ -247,7 +247,9 @@ function apply(
     mkdirSync(dirname(paths.codexHooksFile), { recursive: true })
     writeJsonAtomic(paths.codexHooksFile, result.config)
     steps.push(`已把 hook 加進 ${paths.codexHooksFile}（其餘設定未動）`)
-    warnings.push('Codex 的 hook 要等下一個 Codex session 啟動才會生效。第一次在某個專案跑時，Codex 會問你是否信任這個目錄。')
+    warnings.push('Codex 的 hook 要等下一個 Codex session 啟動才會生效，而且 Codex 會先問你要不要信任它'
+      + '（提示寫「Hooks need review」，選項有「Trust all and continue」與「Continue without trusting」）。'
+      + '選了不信任的話 hook 不會執行，helm 對 Codex 的判定會留在低信心，helm doctor 的「Codex hook」那一項會說沒有回報過。')
   }, warnings)
 
   // 與兩個 GUI app 一樣獨立處理：LaunchAgents 目錄不可寫時，不能連帶讓
