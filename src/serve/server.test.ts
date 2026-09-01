@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { request } from 'node:http'
 import { createHelmServer, isAllowedHost } from './server.ts'
-import { API_PATH } from './config.ts'
+import { API_PATH, FLEET_PATH } from './config.ts'
 import type { Board } from '../board.ts'
 
 function emptyBoard(over: Partial<Board> = {}): Board {
@@ -19,9 +19,13 @@ type Deps = Parameters<typeof createHelmServer>[0]
  */
 async function start(
   t: { after: (fn: () => void | Promise<void>) => void },
-  deps: Omit<Deps, 'bindAddress'> & { bindAddress?: string },
+  deps: Omit<Deps, 'bindAddress' | 'fleet'> & { bindAddress?: string; fleet?: Deps['fleet'] },
 ) {
-  const server = createHelmServer({ bindAddress: '127.0.0.1', ...deps })
+  const server = createHelmServer({
+    bindAddress: '127.0.0.1',
+    fleet: () => ({ generatedAt: 0, machines: [], peersError: null }),
+    ...deps,
+  })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise<void>((resolve) => { server.close(() => resolve()) }))
   const { port } = server.address() as AddressInfo
@@ -103,6 +107,20 @@ test('board 丟例外時回 500 與原因，不是空清單', async (t) => {
   assert.match(await r.text(), /磁碟壞了/)
 })
 
+test('fleet 丟例外時回 500 與原因，不是空看板', async (t) => {
+  // 與上一條「board 丟例外」對稱：這裡是連組出一份 payload 都失敗，跟
+  // mergeFleet 把某一台標成 error、整份仍然 200 是兩回事，見 FLEET_PATH 的註解。
+  const base = await start(t, {
+    board: () => emptyBoard(),
+    fleet: () => { throw new Error('看板組不起來') },
+    hostName: 'H4',
+    now: () => 0,
+  })
+  const r = await fetch(`${base}${FLEET_PATH}`)
+  assert.equal(r.status, 500)
+  assert.match(await r.text(), /看板組不起來/)
+})
+
 test('頁面路徑不呼叫 board，靜態頁不該被資料錯誤拖垮', async (t) => {
   let calls = 0
   const base = await start(t, {
@@ -151,6 +169,14 @@ test('MagicDNS 名字打進來時放行 —— 那是使用者實際會打的網
 test('綁定位址本身的 Host 放行', async (t) => {
   const base = await start(t, { board: () => emptyBoard(), hostName: 'H4', now: () => 0 })
   assert.equal((await fetch(`${base}${API_PATH}`)).status, 200)
+})
+
+test('Host 檢查蓋住 /api/fleet，不是只蓋 /api/sessions', async (t) => {
+  // 那條路由回的是全部機器的專案名與 session 名，比 /api/sessions 更多，
+  // 用 getWithHost 而不是 fetch：fetch 覆寫不了 host 標頭，見檔案開頭的說明。
+  const base = await start(t, { board: () => emptyBoard(), hostName: 'H4', now: () => 0 })
+  const r = await getWithHost(base, FLEET_PATH, 'evil.example.com')
+  assert.equal(r.status, 403)
 })
 
 test('isAllowedHost：只放行綁定位址、迴圈與這台的 MagicDNS 名字', () => {

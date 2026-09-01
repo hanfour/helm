@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request, type Server } from 'node:http'
 import { NO_PR_REFRESH, runServe, serveBoard } from './serve.ts'
@@ -189,3 +189,119 @@ async function runServeForTest(home: string, io: { out: string[]; err: string[] 
   })
   return async () => { for (const stop of stops) await stop() }
 }
+
+/** 這個檔案既有的 `tmp(t)` 與 `BOARD`，加上一個算 base URL 的小工具。 */
+function baseOf(server: Server): string {
+  const addr = server.address()
+  return `http://127.0.0.1:${typeof addr === 'object' && addr !== null ? addr.port : 0}`
+}
+
+/**
+ * 起一個帶 `fleet` 路由的 serve，回傳 base URL。
+ *
+ * `onListening` 故意不是 async：`runServe` 呼叫它之後不會等它，只會立刻
+ * `return 0`（見 `runServe` 尾端）。如果把斷言放進一個 async 的 onListening
+ * 裡，斷言失敗會變成一個沒人接的 rejected promise，而伺服器沒有機會被關掉，
+ * 那個 listening socket 會讓 `node --test` 的這個檔案永遠不結束（`--test-
+ * timeout=0`）。跟既有的 `runServeForTest` 用同一個模式：這裡只接手
+ * server，實際發請求與斷言留在 test body 裡，用 `t.after` 保證一定關得掉。
+ */
+async function startFleetServe(
+  t: { after: (fn: () => void | Promise<void>) => void },
+  home: string,
+  overrides: Parameters<typeof runServe>[1] = {},
+): Promise<string> {
+  const stops: Array<() => Promise<void>> = []
+  let server: Server | undefined
+  const code = await runServe([], {
+    home,
+    port: 0,
+    bind: () => ({ kind: 'ok', address: '127.0.0.1', hostName: 'h4' }),
+    board: () => BOARD,
+    write: () => {},
+    writeErr: () => {},
+    ...overrides,
+    onListening: (stop, srv) => { stops.push(stop); server = srv },
+  })
+  t.after(async () => { for (const stop of stops) await stop() })
+  assert.equal(code, 0)
+  if (server === undefined) throw new Error('onListening 沒被呼叫到，server 沒起來')
+  return baseOf(server)
+}
+
+/**
+ * 等到 `check` 回傳 true，或是超過時限就丟例外。
+ *
+ * 背景抓取多快落地取決於機器當下的負荷，固定的 `setTimeout(20)` 在整組
+ * 測試套件一起跑、CPU 被大量平行的測試檔案瓜分時不保證來得及；輪詢才不會
+ * 因為單純跑得比較忙就假性失敗。
+ */
+async function waitUntil(check: () => Promise<boolean>, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (await check()) return
+    if (Date.now() > deadline) throw new Error(`等過 ${timeoutMs}ms 條件仍未成立`)
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+test('/api/fleet 回合併後的形狀', async (t) => {
+  const base = await startFleetServe(t, tmp(t))
+  const r = await fetch(`${base}/api/fleet`)
+  assert.equal(r.status, 200)
+  const body = await r.json() as { machines: Array<{ name: string; self: boolean; state: string }> }
+  assert.equal(body.machines.length, 1)
+  assert.equal(body.machines[0]?.name, 'h4')
+  assert.equal(body.machines[0]?.self, true)
+  assert.equal(body.machines[0]?.state, 'ok')
+})
+
+test('本機算不出來時 /api/fleet 仍然回 200，那一組標成 error', async (t) => {
+  const base = await startFleetServe(t, tmp(t), { board: () => { throw new Error('算不出來') } })
+  // 一台算不出來不該讓整個頁面沒東西。`/api/sessions` 仍然回 500，
+  // 因為問那條的是另一台機器，它需要分辨這兩件事。
+  const fleet = await fetch(`${base}/api/fleet`)
+  assert.equal(fleet.status, 200)
+  const body = await fleet.json() as { machines: Array<{ state: string; error: string | null }> }
+  assert.equal(body.machines[0]?.state, 'error')
+  assert.match(body.machines[0]?.error ?? '', /算不出來/)
+
+  const sessions = await fetch(`${base}${API_PATH}`)
+  assert.equal(sessions.status, 500)
+})
+
+test('設定檔裡的機器會被問，結果出現在 /api/fleet', async (t) => {
+  const home = tmp(t)
+  mkdirSync(join(home, '.helm'), { recursive: true })
+  writeFileSync(
+    join(home, '.helm', 'peers.json'),
+    JSON.stringify({ peers: [{ name: 'mac-mini', address: '100.64.0.9' }] }),
+    'utf8',
+  )
+  const base = await startFleetServe(t, home, {
+    peerFetch: () => Promise.resolve({ kind: 'unreachable', reason: '連不上' }),
+  })
+  // 第一次請求時背景抓取還沒回來，那台會是「還沒問到」。
+  await fetch(`${base}/api/fleet`)
+  let body: { machines: Array<{ name: string; state: string; error: string | null }> } | undefined
+  await waitUntil(async () => {
+    const r = await fetch(`${base}/api/fleet`)
+    body = await r.json() as typeof body
+    return body?.machines[1]?.state === 'unreachable'
+  })
+  assert.equal(body?.machines.length, 2)
+  assert.equal(body?.machines[1]?.name, 'mac-mini')
+  assert.equal(body?.machines[1]?.state, 'unreachable')
+  assert.equal(body?.machines[1]?.error, '連不上')
+})
+
+test('設定檔壞掉時原因出現在 /api/fleet，本機那一組仍然在', async (t) => {
+  const home = tmp(t)
+  mkdirSync(join(home, '.helm'), { recursive: true })
+  writeFileSync(join(home, '.helm', 'peers.json'), '{"peers":[{"name":"x","address":"192.168.1.1"}]}', 'utf8')
+  const base = await startFleetServe(t, home)
+  const r = await fetch(`${base}/api/fleet`)
+  const body = await r.json() as { machines: unknown[]; peersError: string | null }
+  assert.equal(body.machines.length, 1)
+  assert.match(body.peersError ?? '', /address/)
+})

@@ -2,6 +2,11 @@ import type { Server } from 'node:http'
 import { createHelmServer } from '../serve/server.ts'
 import { resolveBindAddress, type BindResult } from '../serve/bind.ts'
 import { HELM_SERVE_PORT } from '../serve/config.ts'
+import { createPeerCache } from '../serve/peer-cache.ts'
+import { fetchPeer, type PeerFetchResult } from '../serve/fetch-peer.ts'
+import { readPeers } from '../serve/peers.ts'
+import { mergeFleet, type MergedPayload } from '../serve/merge.ts'
+import { toPayload, type FleetPayload } from '../serve/payload.ts'
 import { writeServeRecord } from '../serve/record.ts'
 import { resolvePaths, type HelmPaths } from '../paths.ts'
 import { collectStatus } from './status.ts'
@@ -15,6 +20,10 @@ export interface ServeOverrides {
   board: () => Board
   write: (s: string) => void
   writeErr: (s: string) => void
+  /**
+   * 只有測試會傳。真的去打另一台機器會讓測試隨網路狀態時綠時紅。
+   */
+  peerFetch: (address: string) => Promise<PeerFetchResult>
   /**
    * 只有測試會傳。給了就代表呼叫端要自己決定何時關掉，`runServe` 立刻返回；
    * 沒給的話這個行程就一直聽下去，那是 LaunchAgent 底下的正常樣子。
@@ -69,8 +78,43 @@ export async function runServe(
   }
 
   const board = overrides.board ?? (() => serveBoard(paths))
+
+  const cache = createPeerCache({
+    // 對方的 port 是固定的 HELM_SERVE_PORT，不是本機這一個：測試會把本機
+    // 綁到隨機 port，而那與另一台機器聽在哪無關。
+    fetch: overrides.peerFetch ?? ((address) => fetchPeer(address, HELM_SERVE_PORT)),
+    now: () => Date.now(),
+  })
+
+  const fleet = (): MergedPayload => {
+    const now = Date.now()
+    // 每次請求重讀。這個檔案只有幾百 bytes，換到的是 `helm peer add` 之後
+    // 不必重啟服務。
+    const read = readPeers(paths.peersFile)
+    const peers = read.kind === 'ok' ? read.peers : []
+    cache.refreshIfStale(peers, now)
+
+    let payload: FleetPayload | null = null
+    let error: string | null = null
+    try {
+      payload = toPayload(board(), bound.hostName, now)
+    } catch (err) {
+      // 本機算不出來時不整條回 500：另一台機器的內容還是好的，一台壞掉
+      // 不該讓另一台也看不到。
+      error = err instanceof Error ? err.message : String(err)
+    }
+
+    return mergeFleet({
+      self: { name: bound.hostName, payload, error },
+      peers: peers.map((entry) => ({ entry, snapshot: cache.snapshot(entry.address) })),
+      peersError: read.kind === 'invalid' ? read.reason : null,
+      now,
+    })
+  }
+
   const server = createHelmServer({
     board,
+    fleet,
     hostName: bound.hostName,
     bindAddress: bound.address,
     now: () => Date.now(),

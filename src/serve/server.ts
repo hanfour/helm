@@ -1,12 +1,20 @@
 import { createServer, type Server } from 'node:http'
 import type { Board } from '../board.ts'
-import { API_PATH } from './config.ts'
+import { API_PATH, FLEET_PATH } from './config.ts'
+import type { MergedPayload } from './merge.ts'
 import { renderPage } from './page.ts'
 import { toPayload } from './payload.ts'
 
 export interface ServerDeps {
   /** 每次請求呼叫一次。注入讓測試不必碰真實家目錄。 */
   board: () => Board
+  /**
+   * 合併好的多機看板，只給頁面用。
+   *
+   * 必填。做成可選的話，「忘了接線」會變成一個空白的頁面而不是一個編不過的
+   * 專案，而 `npm test` 不檢查型別，那種漏接不會有任何一條測試抓得到。
+   */
+  fleet: () => MergedPayload
   hostName: string
   now: () => number
   /**
@@ -56,7 +64,7 @@ function hostOf(header: string): string {
 }
 
 /**
- * 唯讀的服務，三條路由。
+ * 唯讀的服務，四條路由。
  *
  * 每次請求即時算，不存快取：一次 `collectStatus` 量到 21 到 46 ms，而頁面
  * 每 5 秒問一次，多疊一層快取只會多一個會過期的東西。
@@ -86,6 +94,22 @@ export function createHelmServer(deps: ServerDeps): Server {
         // 空清單會被讀成「這台沒有 session」，那跟「helm 算不出來」是兩件事。
         res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         res.end(`helm 算不出這台機器的狀態：${err instanceof Error ? err.message : String(err)}\n`)
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(body)
+      return
+    }
+
+    if (path === FLEET_PATH) {
+      let body: string
+      try {
+        body = JSON.stringify(deps.fleet())
+      } catch (err) {
+        // 走到這裡表示連組出一份 payload 都失敗了，那與「某一台算不出來」
+        // 不同：後者由 `mergeFleet` 標在那一台上，整份仍然回 200。
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(`helm 組不出這份看板：${err instanceof Error ? err.message : String(err)}\n`)
         return
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
