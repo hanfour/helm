@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { Board } from '../board.ts'
 import { API_PATH, FLEET_PATH } from './config.ts'
 import type { MergedPayload } from './merge.ts'
@@ -64,6 +64,29 @@ function hostOf(header: string): string {
 }
 
 /**
+ * `/api/sessions` 與 `/api/fleet` 共用的收尾：組出 body 就回 200，組不出來
+ * 就回 500。
+ *
+ * `errorPrefix` 留給呼叫端決定，不合併成同一句：兩條路由的「組不出來」意義
+ * 不一樣，`/api/sessions` 是這台機器自己算不出狀態，`/api/fleet` 是連合併
+ * 都失敗（`mergeFleet` 已經把「某一台算不出來」吸收掉了，那種情況下這裡
+ * 根本不會丟例外，見兩處呼叫端各自的註解）。合併成同一句會讓看的人分不出
+ * 是哪一種失敗。
+ */
+function respondJson(res: ServerResponse, build: () => unknown, errorPrefix: string): void {
+  let body: string
+  try {
+    body = JSON.stringify(build())
+  } catch (err) {
+    res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(`${errorPrefix}${err instanceof Error ? err.message : String(err)}\n`)
+    return
+  }
+  res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(body)
+}
+
+/**
  * 唯讀的服務，四條路由。
  *
  * 每次請求即時算，不存快取：一次 `collectStatus` 量到 21 到 46 ms，而頁面
@@ -87,33 +110,17 @@ export function createHelmServer(deps: ServerDeps): Server {
     const path = (req.url ?? '/').split('?')[0]
 
     if (path === API_PATH) {
-      let body: string
-      try {
-        body = JSON.stringify(toPayload(deps.board(), deps.hostName, deps.now()))
-      } catch (err) {
-        // 空清單會被讀成「這台沒有 session」，那跟「helm 算不出來」是兩件事。
-        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(`helm 算不出這台機器的狀態：${err instanceof Error ? err.message : String(err)}\n`)
-        return
-      }
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(body)
+      // 空清單會被讀成「這台沒有 session」，那跟「helm 算不出來」是兩件事，
+      // 所以錯誤前綴要講的是後者。
+      respondJson(res, () => toPayload(deps.board(), deps.hostName, deps.now()), 'helm 算不出這台機器的狀態：')
       return
     }
 
     if (path === FLEET_PATH) {
-      let body: string
-      try {
-        body = JSON.stringify(deps.fleet())
-      } catch (err) {
-        // 走到這裡表示連組出一份 payload 都失敗了，那與「某一台算不出來」
-        // 不同：後者由 `mergeFleet` 標在那一台上，整份仍然回 200。
-        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(`helm 組不出這份看板：${err instanceof Error ? err.message : String(err)}\n`)
-        return
-      }
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(body)
+      // `deps.fleet()` 丟例外表示連組出一份 payload 都失敗了，那與「某一台
+      // 算不出來」不同：後者由 `mergeFleet` 標在那一台上，整份仍然回 200，
+      // 走不到這個 catch。
+      respondJson(res, deps.fleet, 'helm 組不出這份看板：')
       return
     }
 
