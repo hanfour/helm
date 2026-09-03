@@ -123,12 +123,13 @@ git commit -m "refactor: 拿掉 helm menu 與選單列的輸出格式"
 
 **Files:**
 - Delete: `src/hook/widget.ts`、`src/hook/widget.test.ts`、`src/hook/ubersicht.ts`、`src/hook/ubersicht.test.ts`、`src/hook/swiftbar.ts`、`src/hook/swiftbar.test.ts`、`src/render/swiftbar.ts`、`src/render/swiftbar.test.ts`、`src/hook/app-present.ts`、`src/hook/scan-dir.ts`、`src/hook/scan-dir.test.ts`、`src/hook/defaults.ts`、`src/hook/defaults.test.ts`、`src/hook/test-prefs.ts`
-- Modify: `src/hook/health.ts`、`src/hook/install.ts`、`src/cli/status.ts`、`src/cli/doctor.ts`、`src/faces.test.ts`、`src/hook/referenced.test.ts`
-- Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`、`src/cli/doctor.test.ts`
+- Modify: `src/hook/health.ts`、`src/hook/install.ts`、`src/cli/status.ts`、`src/faces.test.ts`、`src/hook/referenced.test.ts`
+- 不用改（但要跑 Step 6 確認）：`src/cli/doctor.ts`、`src/cli/install.ts`、`src/cli/status-cli.test.ts`
+- Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`（`src/hook/install.test.ts` 也要看）、`src/cli/doctor.test.ts`
 
 **Interfaces:**
 - Consumes: Task 1 之後 `helm menu` 這個指令已經不存在
-- Produces: `CheckDeps` 與 `InstallDeps` 不再有任何看板相關的欄位；`src/cli/status.ts` 不再 export `currentPrefs`。Task 3 會用到這個 task 內聯下來的路徑常數。
+- Produces: `CheckDeps` 與 `InstallDeps` 不再有任何看板相關的欄位；`currentPrefs()` 仍然存在但少了 `swiftbar` 與 `ubersicht` 兩個欄位。Task 3 會用到這個 task 內聯下來的路徑常數。
 
 **這個 task 為什麼這麼大**：原本的計畫把它切成三個（Übersicht、SwiftBar、支援模組），實際跑的時候發現依賴是纏繞的。`health.ts`、`install.ts`、`status.ts`、`doctor.ts` 被三者共同修改；`status.ts` 同時 import `defaults.ts` 的型別與 `ubersicht.ts` 的 `defaultUbersichtDeps`；`widget.ts` 又被 `install.ts`、`health.ts`、`faces.test.ts`、`referenced.test.ts` 分別引用。任何切法都會留下一個編不過的中間狀態。刪除工作的自然單位是一次刪乾淨。
 
@@ -138,10 +139,10 @@ git commit -m "refactor: 拿掉 helm menu 與選單列的輸出格式"
 |---|---|
 | `hook/widget.ts` | `faces.test.ts`、`referenced.test.ts`、`widget.test.ts`、`install.ts`、`health.ts` |
 | `hook/ubersicht.ts` | `cli/status.ts`、`ubersicht.test.ts`、`install.ts`、`health.ts` |
-| `hook/swiftbar.ts` | `health.ts`、`install.ts` |
+| `hook/swiftbar.ts` | `health.ts`、`install.ts`、`cli/status.ts`（`defaultSwiftBarDeps`） |
 | `render/swiftbar.ts` | `widget.test.ts`（Task 1 已拿掉 `faces.test.ts` 的引用） |
 | `hook/app-present.ts` | `install.ts`、`health.ts` |
-| `hook/scan-dir.ts` | `swiftbar.ts`、`ubersicht.ts`、`install.ts` |
+| `hook/scan-dir.ts` | `swiftbar.ts`、`ubersicht.ts`、`install.ts`、`cli/status.ts`（型別） |
 | `hook/defaults.ts` | `cli/status.ts`（型別）、`swiftbar.ts`、`ubersicht.ts`、`test-prefs.ts`、`scan-dir.ts` |
 | `hook/test-prefs.ts` | 測試檔 |
 
@@ -190,25 +191,33 @@ grep -rn "from '.*test-prefs.ts'" src/
 
 **`uninstallHook` 移除那三個檔案路徑的邏輯留著**，改用 Step 2 抄下來的常數。
 
-- [ ] **Step 5: 從 status.ts 刪掉 currentPrefs**
+- [ ] **Step 5: 從 status.ts 的 currentPrefs 拿掉兩個欄位**
 
-`src/cli/status.ts` 刪掉 `PrefsIO` 與 `defaultUbersichtDeps` 的 import，以及整個 `currentPrefs()` 函式（含它內部那個 `sandboxed` 常數）。
+**`currentPrefs()` 這個函式要留著。** 它回九個欄位，`swiftbar` 與 `ubersicht` 只是其中兩個；其餘七個是 serve 的五個依賴（`serveRecord`、`serveAgentLoaded`、`serveProbe`、`serveBind`、`hasTailnetAddress`）與 codex 的三個（`codexInstalled`、`codexHooks`、`codexMarkerSeen`）。那個函式是整個專案「測試不碰真實機器狀態」的唯一攔截點，它的註解記著兩次真實發生過的污染事件。
 
-- [ ] **Step 6: 從 doctor.ts 拿掉那個展開**
+在 `src/cli/status.ts` 裡只拿掉：
 
-`src/cli/doctor.ts` 這一行：
+- 回傳型別裡的 `swiftbar: PrefsIO` 與 `ubersicht: PrefsIO` 兩行
+- 沒有 `HELM_FAKE_HOME` 那條路徑回傳的 `{ swiftbar: ..., ubersicht: ... }`（改成回一個空物件）
+- 有 `HELM_FAKE_HOME` 那條路徑回傳物件裡的 `swiftbar: sandboxed` 與 `ubersicht: sandboxed` 兩行
+- 已經沒有用的 `sandboxed` 常數
+- `PrefsIO`、`defaultSwiftBarDeps`、`defaultUbersichtDeps`、`ScannedDir` 的 import
 
-```ts
-  const checks = runChecks(paths, board, { ...currentPrefs(), ...deps })
+函式開頭那段註解講的是 `defaults` 資料庫與 SwiftBar 資料夾的污染事件。那段歷史仍然是這個機制存在的理由，但例子已經不存在了，改寫成仍然成立的說法（其餘七個欄位擋的是同一類問題），不要整段刪掉。
+
+- [ ] **Step 6: 確認 doctor.ts 與 install.ts 不用改**
+
+```bash
+grep -n "currentPrefs" src/cli/doctor.ts src/cli/install.ts
 ```
 
-改成：
+兩者都只是把 `currentPrefs()` 的整包展開進 deps（`{ ...currentPrefs(), ...deps }`），而那個函式留著，所以**這兩個檔案一個字都不用改**。跑這個 grep 確認它們沒有直接提到 `swiftbar` 或 `ubersicht`：
 
-```ts
-  const checks = runChecks(paths, board, deps)
+```bash
+grep -n "swiftbar\|ubersicht" src/cli/doctor.ts src/cli/install.ts src/cli/status-cli.test.ts
 ```
 
-`currentPrefs` 的 import 一併拿掉。**這個檔案開頭那段註解**解釋了 `deps` 存在的理由（測試不碰真實的偏好資料庫，曾經有一次真的把 fixture 的 plugin 蓋掉了工作中的那個）。那段理由現在只剩一半成立，改寫成仍然正確的說法，不要整段刪掉。
+預期：沒有輸出。有輸出的話停下來說明。
 
 - [ ] **Step 7: 刪掉十四個檔案**
 
