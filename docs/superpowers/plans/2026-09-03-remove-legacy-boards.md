@@ -42,13 +42,15 @@
 ### Task 1: 拿掉 helm menu 與選單列的輸出格式
 
 **Files:**
-- Delete: `src/cli/menu.ts`、`src/cli/menu.test.ts`、`src/render/swiftbar.ts`、`src/render/swiftbar.test.ts`
+- Delete: `src/cli/menu.ts`、`src/cli/menu.test.ts`
 - Modify: `src/cli/main.ts`、`src/faces.test.ts`
 - Modify: `src/cli/main.test.ts`（如果它斷言了 `menu` 指令或 USAGE 的內容）
 
+**`src/render/swiftbar.ts` 不在這個 task**。它還有一個消費者在 `src/hook/widget.test.ts`（那個檔案 Task 2 才刪），所以它挪到 Task 3 跟 SwiftBar 的其餘部分一起走。這個 task 只把 `faces.test.ts` 對它的引用拿掉，檔案本身留著。
+
 **Interfaces:**
 - Consumes: 無
-- Produces: 無。這個 task 之後 `renderSwiftBar` 不再存在，Task 2 與 Task 3 不會用到它。
+- Produces: 無。這個 task 之後 `helm menu` 這個指令不存在，`renderSwiftBar` 的消費者只剩 `src/hook/widget.test.ts`（Task 2 刪它）。
 
 **這個 task 為什麼先做**：`menu.ts` 與 `render/swiftbar.ts` 是這批裡最外層的葉子。`helm menu` 只有 SwiftBar plugin 會呼叫，而那個 plugin 在 Task 5 才會從使用者機器上被清掉；中間這段時間 plugin 會拿到「未知指令」，那是可接受的，因為使用者的 SwiftBar 沒在跑。
 
@@ -56,15 +58,17 @@
 
 ```bash
 grep -rn "from '.*menu.ts'" src/
-grep -rn "from '.*render/swiftbar.ts'" src/
+grep -rn "menu.ts" src/cli/main.ts
 ```
 
-預期：`menu.ts` 只被 `src/cli/main.ts` 動態 import；`render/swiftbar.ts` 只被 `src/cli/menu.ts` 與 `src/faces.test.ts` import。看到別的消費者就停下來，在報告裡說明。
+預期：第一個只印出 `src/cli/menu.test.ts`（那是它自己的測試，跟著刪）。`src/cli/main.ts` 用的是動態 `await import('./menu.ts')`，靜態 import 的 grep 抓不到它，所以第二個指令另外確認。
+
+看到這兩者以外的消費者就停下來，在報告裡說明。
 
 - [ ] **Step 2: 刪掉四個檔案**
 
 ```bash
-rm src/cli/menu.ts src/cli/menu.test.ts src/render/swiftbar.ts src/render/swiftbar.test.ts
+rm src/cli/menu.ts src/cli/menu.test.ts
 ```
 
 - [ ] **Step 3: 從 main.ts 拿掉指令**
@@ -87,6 +91,8 @@ rm src/cli/menu.ts src/cli/menu.test.ts src/render/swiftbar.ts src/render/swiftb
 - [ ] **Step 4: 從 faces.test.ts 拿掉那個面**
 
 `src/faces.test.ts` 刪掉 `renderSwiftBar` 的 import 與每一處用到它的斷言。**保留這個檔案與它開頭那段註解裡關於三個真實 bug 的說明**，只把「四個面」改成描述現在實際比對的那幾個面。`buildWidget` 這個 task 先不動，Task 2 會處理。
+
+`src/render/swiftbar.ts` 本身留著（見這個 task 開頭的說明），只是 `faces.test.ts` 不再引用它。
 
 - [ ] **Step 5: 型別檢查與測試**
 
@@ -184,7 +190,7 @@ git commit -m "refactor: 拆掉 Übersicht 桌面 widget 的整合"
 ### Task 3: 拆掉 SwiftBar 整合
 
 **Files:**
-- Delete: `src/hook/swiftbar.ts`、`src/hook/swiftbar.test.ts`
+- Delete: `src/hook/swiftbar.ts`、`src/hook/swiftbar.test.ts`、`src/render/swiftbar.ts`、`src/render/swiftbar.test.ts`
 - Modify: `src/hook/health.ts`、`src/hook/install.ts`
 - Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`、`src/cli/doctor.test.ts`
 
@@ -196,15 +202,16 @@ git commit -m "refactor: 拆掉 Übersicht 桌面 widget 的整合"
 
 ```bash
 grep -rn "from '.*hook/swiftbar.ts'" src/
+grep -rn "from '.*render/swiftbar.ts'" src/
 grep -rn "appInstalled\|appRunning\|APP_PROCESS_PATTERNS" src/
 ```
 
-預期：`swiftbar.ts` 只被 `health.ts` 與 `install.ts` 用；三個 app 相關的東西在這個 task 刪完之後應該只剩定義本身。
+預期：`hook/swiftbar.ts` 只被 `health.ts` 與 `install.ts` 用；`render/swiftbar.ts` 只被它自己的測試用（Task 1 拿掉了 `faces.test.ts` 的引用，Task 2 刪掉了 `widget.test.ts`）；三個 app 相關的東西在這個 task 刪完之後應該只剩定義本身。
 
 - [ ] **Step 2: 刪掉兩個檔案**
 
 ```bash
-rm src/hook/swiftbar.ts src/hook/swiftbar.test.ts
+rm src/hook/swiftbar.ts src/hook/swiftbar.test.ts src/render/swiftbar.ts src/render/swiftbar.test.ts
 ```
 
 - [ ] **Step 3: 從 health.ts 拿掉那一項與行程比對**
