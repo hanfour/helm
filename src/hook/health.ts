@@ -501,15 +501,18 @@ interface Artefact {
 function artefacts(paths: HelmPaths, deps: CheckDeps): Artefact[] {
   const found: Artefact[] = []
 
+  const wrapper = wrapperPath(paths)
   const command = helmHookCommand(readJson(paths.claudeSettings))
   if (command !== null) {
     // Only the first two: the interpreter and the recorder. The remaining two
     // arguments are the live directory and the error log — output locations,
     // each with its own check, and the log is *meant* to be absent.
     found.push({ label: 'PreToolUse hook', needs: referencedPaths(command).slice(0, 2) })
+
+    // 選單列 plugin 原本會從內容呼叫 wrapper，間接守住 wrapper 本身；plugin 已經移除，所以現在要明確檢查它。
+    found.push({ label: 'helm wrapper', needs: [wrapper] })
   }
 
-  const wrapper = wrapperPath(paths)
   pushScript(found, 'helm wrapper', wrapper)
 
   return found
