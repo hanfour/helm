@@ -911,10 +911,18 @@ test('uninstall 會停掉跑著的 job，並且是回報事實而不是假設', 
   const paths = resolvePaths({ home: h })
   installHook(paths, DEPS)
   let booted = 0
+  let plistWasPresent = false
   const report = uninstallHook(paths, {
-    ...DEPS, agentLoaded: () => true, bootoutAgent: () => { booted++; return true },
+    ...DEPS,
+    agentLoaded: () => true,
+    bootoutAgent: () => {
+      booted++
+      plistWasPresent = existsSync(join(h, ...PLIST))
+      return true
+    },
   })
   assert.equal(booted, 1)
+  assert.equal(plistWasPresent, true, '應先停止 job 再刪 plist')
   assert.ok(report.steps.some((s) => s.includes('已停掉') && s.includes('com.helm.serve')), report.steps.join('\n'))
   assert.ok(!report.warnings.some((w) => w.includes('bootout')), report.warnings.join('\n'))
 })

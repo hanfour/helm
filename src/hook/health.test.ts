@@ -672,11 +672,31 @@ test('plist 沒載入時那一項是紅的', () => {
   assert.equal(c?.ok, false)
 })
 
+test('沒有 tailnet 位址時 LaunchAgent 是刻意沒裝的，並給 Tailscale 下一步', () => {
+  const nextStep = '開著 Tailscale 跑一次 tailscale status'
+  const c = serveChecks({
+    ...SERVE_DEPS_OK,
+    loaded: false,
+    bind: () => ({ kind: 'failed' as const, reason: '沒有位址', nextStep }),
+  }).find((x) => x.name.includes('LaunchAgent'))
+  assert.equal(c?.ok, true)
+  assert.doesNotMatch(c?.detail ?? '', /跑 helm install/)
+  assert.match(c?.detail ?? '', new RegExp(nextStep))
+})
+
 test('打不通時那一項是紅的，即使 plist 有載入', () => {
   const checks = serveChecks({ ...SERVE_DEPS_OK, probe: () => ({ kind: 'failed' as const, reason: '連不上' }) })
   const c = checks.find((x) => x.name.includes('連得上'))
   assert.equal(c?.ok, false)
   assert.match(c?.detail ?? '', /連不上/)
+})
+
+test('serve 失敗原因已有句號時不會拼出兩個句號', () => {
+  const c = serveChecks({
+    ...SERVE_DEPS_OK,
+    probe: () => ({ kind: 'failed' as const, reason: '連不上。' }),
+  }).find((x) => x.name.includes('連得上'))
+  assert.doesNotMatch(c?.detail ?? '', /。。/)
 })
 
 test('Tailscale 位址變了要指出來，即使服務還打得通', () => {
@@ -889,6 +909,7 @@ test('設定檔讀不動時是紅的，說得出原因與下一步', () => {
     probe: () => ({ kind: 'ok' }),
   })
   assert.equal(checks[0]?.ok, false)
+  assert.equal(checks[0]?.name, '其他機器')
   assert.match(checks[0]?.detail ?? '', /第 1 筆/)
   assert.match(checks[0]?.detail ?? '', /helm peer add/)
 })

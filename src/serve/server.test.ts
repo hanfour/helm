@@ -166,6 +166,13 @@ test('MagicDNS 名字打進來時放行 —— 那是使用者實際會打的網
   assert.equal((await getWithHost(base, API_PATH, 'h4.example-tailnet.ts.net')).status, 200)
 })
 
+test('MagicDNS 完整網域結尾有點時也放行', () => {
+  assert.equal(
+    isAllowedHost('h4.example-tailnet.ts.net.:7391', { bindAddress: '100.1.2.3', hostName: 'H4' }),
+    true,
+  )
+})
+
 test('綁定位址本身的 Host 放行', async (t) => {
   const base = await start(t, { board: () => emptyBoard(), hostName: 'H4', now: () => 0 })
   assert.equal((await fetch(`${base}${API_PATH}`)).status, 200)
@@ -183,7 +190,7 @@ test('isAllowedHost：只放行綁定位址、迴圈與這台的 MagicDNS 名字
   const deps = { bindAddress: '100.1.2.3', hostName: 'H4' }
   for (const host of [
     '100.1.2.3', '100.1.2.3:7391', 'localhost:7391', '127.0.0.1',
-    'h4', 'H4:7391', 'h4.example-tailnet.ts.net:7391', '[::1]:7391',
+    'h4', 'H4:7391', 'h4.example-tailnet.ts.net:7391', '[::1]', '[::1]:7391',
   ]) {
     assert.equal(isAllowedHost(host, deps), true, `該放行：${host}`)
   }

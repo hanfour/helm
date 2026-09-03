@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../temp-dir.ts'
 import { runPeer } from './peer.ts'
@@ -37,6 +37,8 @@ async function run(argv: readonly string[], opts: {
   probe?: () => Promise<PeerFetchResult>
   bind?: () => BindResult
   peers?: unknown
+  now?: () => Date
+  onWrite?: (line: string) => void
 } = {}): Promise<Run> {
   const home = opts.home ?? tempDir('helm-peer-')
   if (opts.peers !== undefined) {
@@ -49,9 +51,9 @@ async function run(argv: readonly string[], opts: {
     home,
     probe: opts.probe ?? REACHABLE('mac-mini'),
     bind: opts.bind ?? ((): BindResult => SELF),
-    write: (s) => { out += s },
+    write: (s) => { out += s; opts.onWrite?.(s) },
     writeErr: (s) => { err += s },
-    now: () => new Date('2026-09-01T12:00:00Z'),
+    now: opts.now ?? (() => new Date('2026-09-01T12:00:00Z')),
   })
   return { code, out, err, home }
 }
@@ -179,6 +181,39 @@ test('~/.helm 建不起來時印出準備好的那句話，不是一個 stack tr
   assert.match(r.err, /權限與剩餘空間/)
 })
 
+test('備份失敗時回非 0，保留設定並說出下一步', async () => {
+  const home = tempDir('helm-peer-backup-fail-')
+  const stamp = new Date('2026-09-01T12:00:00Z').toISOString().replace(/[:.]/g, '-')
+  const blocked = join(home, '.helm', 'backups', 'peers-' + stamp + '.' + process.pid + '.json')
+  mkdirSync(blocked, { recursive: true })
+  writeFileSync(join(blocked, 'occupied'), 'x', 'utf8')
+  const original = { peers: [{ name: 'mac-mini', address: '100.64.0.1' }] }
+  const r = await run(['remove', 'mac-mini'], { home, peers: original })
+  assert.equal(r.code, 1)
+  assert.match(r.err, /備份失敗/)
+  assert.match(r.err, /權限與剩餘空間/)
+  assert.deepEqual(peersOf(home).peers, original.peers)
+})
+
+test('寫入失敗時回非 0，保留佔位目錄並說出下一步', async () => {
+  const home = tempDir('helm-peer-write-fail-')
+  const target = join(home, '.helm', 'peers.json')
+  const r = await run(['add', '100.64.0.2', '--name', 'b'], {
+    home,
+    peers: { peers: [{ name: 'a', address: '100.64.0.1' }] },
+    onWrite: (line) => {
+      if (!line.includes('已備份')) return
+      rmSync(target, { recursive: true, force: true })
+      mkdirSync(target, { recursive: true })
+      writeFileSync(join(target, 'occupied'), 'x', 'utf8')
+    },
+  })
+  assert.equal(r.code, 1)
+  assert.match(r.err, /寫不進/)
+  assert.match(r.err, /權限與剩餘空間/)
+  assert.equal(readFileSync(join(target, 'occupied'), 'utf8'), 'x')
+})
+
 test('設定檔壞掉時不覆寫它', async () => {
   const home = tempDir('helm-peer-bad-')
   mkdirSync(join(home, '.helm'), { recursive: true })
@@ -227,6 +262,34 @@ test('remove 認名字也認位址', async () => {
   })
   assert.equal(r.code, 0)
   assert.deepEqual(peersOf(r.home).peers, [])
+})
+
+test('remove 遇到名字與位址交叉撞號時名字優先，只刪掉名字那一筆', async () => {
+  const r = await run(['remove', '100.64.0.5'], {
+    peers: {
+      peers: [
+        { name: '100.64.0.5', address: '100.64.0.2' },
+        { name: 'nas', address: '100.64.0.5' },
+      ],
+    },
+  })
+  assert.equal(r.code, 0)
+  assert.deepEqual(peersOf(r.home).peers, [{ name: 'nas', address: '100.64.0.5' }])
+})
+
+test('remove 找不到唯一目標時拒絕，並說明要先修正清單', async () => {
+  const r = await run(['remove', '重複'], {
+    peers: {
+      peers: [
+        { name: '重複', address: '100.64.0.1' },
+        { name: '重複', address: '100.64.0.2' },
+      ],
+    },
+  })
+  assert.equal(r.code, 1)
+  assert.match(r.err, /讀不動/)
+  assert.match(r.err, /兩台叫/)
+  assert.match(r.err, /修好/)
 })
 
 test('remove 一個不在清單裡的東西要說出來', async () => {

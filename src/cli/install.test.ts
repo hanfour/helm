@@ -95,6 +95,18 @@ test('解除安裝的結尾不會叫人再去停用或再解除一次', () => {
   assert.match(r.out, /解除安裝完成/)
 })
 
+test('沒有 tailnet 位址時移除既有 LaunchAgent，並在輸出裡說明', () => {
+  const home = scaffoldHome([])
+  const plist = join(home, 'Library', 'LaunchAgents', 'com.helm.serve.plist')
+  mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true })
+  writeFileSync(plist, '舊的 plist', 'utf8')
+  const r = captureSync(home, () => runInstall([], { ...FAKE, hasTailnetAddress: false }))
+  assert.equal(r.code, 0)
+  assert.equal(existsSync(plist), false)
+  assert.match(r.out, /已移除既有的 LaunchAgent/)
+  assert.match(r.err, /既有的 LaunchAgent/)
+})
+
 test('uninstall 不刪機器清單', () => {
   // 它跟 projects.json 一樣是使用者的資料。服務收掉之後機器清單沒有理由
   // 跟著消失，而重新加回來要一台一台打字。

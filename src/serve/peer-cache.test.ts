@@ -95,6 +95,19 @@ test('同一台的請求還沒回來就不再排一個', async () => {
   await cache.settled()
 })
 
+test('抓取進行中移除機器時，晚回的結果也不會寫回快取', async () => {
+  let resolve = (_r: PeerFetchResult): void => {}
+  const cache = createPeerCache({
+    fetch: () => new Promise<PeerFetchResult>((r) => { resolve = r }),
+    now: () => 0,
+  })
+  cache.refreshIfStale(ONE, 0)
+  cache.refreshIfStale([], 1)
+  resolve({ kind: 'ok', payload: PAYLOAD })
+  await cache.settled()
+  assert.deepEqual(cache.snapshot('100.64.0.1'), { ok: null, last: null, triedAt: 0 })
+})
+
 test('抓失敗時保留上一次成功的內容', async () => {
   const f = stub([
     { kind: 'ok', payload: PAYLOAD },

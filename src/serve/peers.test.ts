@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../temp-dir.ts'
 import { readPeers, writePeers } from './peers.ts'
@@ -29,6 +29,15 @@ test('壞掉的 JSON 說得出是 JSON 的問題', () => {
   const read = readPeers(fileWith('{"peers":['))
   assert.equal(read.kind, 'invalid')
   assert.match(read.kind === 'invalid' ? read.reason : '', /JSON/)
+})
+
+test('讀取目錄時回報讀取失敗，不當成空清單', () => {
+  const target = join(tempDir('helm-peers-'), 'peers.json')
+  mkdirSync(target)
+  writeFileSync(join(target, 'occupied'), 'x', 'utf8')
+  const read = readPeers(target)
+  assert.equal(read.kind, 'invalid')
+  assert.match(read.kind === 'invalid' ? read.reason : '', /讀不動/)
 })
 
 test('範圍外的位址被拒絕，訊息指出是第幾筆的哪個欄位', () => {
@@ -89,6 +98,14 @@ test('目錄建不起來時回 false，不是往上丟例外', () => {
   // 拿一個普通檔案當目錄用：mkdirSync 會丟 ENOTDIR。
   writeFileSync(blocker, 'not a directory', 'utf8')
   assert.equal(writePeers(join(blocker, 'peers.json'), [{ name: 'm', address: '100.64.0.1' }]), false)
+})
+
+test('目標是非空目錄時寫入回 false，原本內容保留', () => {
+  const target = join(tempDir('helm-peers-'), 'peers.json')
+  mkdirSync(target)
+  writeFileSync(join(target, 'occupied'), 'x', 'utf8')
+  assert.equal(writePeers(target, [{ name: 'm', address: '100.64.0.1' }]), false)
+  assert.equal(readFileSync(join(target, 'occupied'), 'utf8'), 'x')
 })
 
 test('寫入不留下臨時檔', () => {

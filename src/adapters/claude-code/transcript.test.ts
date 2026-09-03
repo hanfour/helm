@@ -179,24 +179,46 @@ test('DEFAULT_LIMITS 對應規格 §8 的 20 / 50 / 3', () => {
   assert.deepEqual(DEFAULT_LIMITS, { prompts: 20, files: 50, tools: 3 })
 })
 
-test('大量工具呼叫時不會二次方成長 —— 只留最後幾筆，也不對丟棄的做摘要', () => {
-  // 3000 次工具呼叫的 session 是真的會出現的。每個 block 都複製整個累加器、
-  // 又對每一個大 payload 做 JSON.stringify，最後卻只留 3 筆。
+test('工具呼叫數增加十倍時解析時間維持近似線性', () => {
+  // 用相差十倍的輸入比較成長速度，才能抓到二次方退化而不依賴機器當下的速度。
+  // 每筆都帶同樣的大 payload，避免只量到小輸入的固定成本。
   const big = 'x'.repeat(5000)
-  const lines = Array.from({ length: 2000 }, (_, i) => ({
+  const recordsFor = (count: number) => Array.from({ length: count }, (_, i) => ({
     type: 'assistant',
     timestamp: '2026-08-11T00:00:00.000Z',
     message: {
-      content: [{ type: 'tool_use', name: 'Write', input: { file_path: `/f${i}.ts`, content: big } }],
+      content: [{
+        type: 'tool_use',
+        name: 'Write',
+        input: { file_path: '/f' + i + '.ts', content: big },
+      }],
     },
   }))
-  const path = jsonl(lines)
-  const started = performance.now()
-  const digest = readTranscriptDigest(path)
-  const elapsed = performance.now() - started
-  assert.equal(digest.recentTools.length, 3)
-  assert.equal(digest.recentTools[2]?.summary, '/f1999.ts')
-  assert.ok(elapsed < 1000, `解析花了 ${elapsed.toFixed(0)}ms，二次方成長沒修掉`)
+  const smallN = 200
+  const largeN = smallN * 10
+  const smallPath = jsonl(recordsFor(smallN))
+  const largePath = jsonl(recordsFor(largeN))
+  const timed = (path: string) => {
+    const started = performance.now()
+    const digest = readTranscriptDigest(path)
+    return { digest, elapsed: performance.now() - started }
+  }
+  const small = timed(smallPath)
+  const large = timed(largePath)
+
+  assert.equal(large.digest.recentTools.length, 3)
+  assert.equal(large.digest.recentTools[2]?.summary, '/f1999.ts')
+  const linearScale = largeN / smallN
+  const headroom = 4
+  const constantMs = 500
+  const limit = small.elapsed * linearScale * headroom + constantMs
+  assert.ok(
+    large.elapsed <= limit,
+    '解析成長速度超出線性預期：N ' + smallN + ' 花 ' + small.elapsed.toFixed(0)
+      + 'ms，N ' + largeN + ' 花 ' + large.elapsed.toFixed(0) + 'ms；'
+      + '允許線性倍率 ' + (linearScale * headroom).toFixed(0) + ' 加 ' + constantMs
+      + 'ms 常數項。這條測的是成長速度，不是絕對速度。',
+  )
 })
 
 test('touchedFiles 去重後仍受上限約束', () => {

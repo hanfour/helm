@@ -197,11 +197,21 @@ function remove(
     writeErr('下一步：修好那個檔案，或砍掉它重新 helm peer add。\n')
     return 1
   }
-  const next = read.peers.filter((p) => p.name !== key && p.address !== key)
-  if (next.length === read.peers.length) {
+  const byName = read.peers.filter((p) => p.name === key)
+  const byAddress = read.peers.filter((p) => p.address === key)
+  const matches = byName.length > 0 ? byName : byAddress
+  if (matches.length > 1) {
+    const candidates = matches.map((p) => `${p.name}（${p.address}）`).join('、')
+    writeErr(`「${key}」對到多台：${candidates}。\n`)
+    writeErr('下一步：請用更明確的名字或位址再執行 helm peer remove；目前沒有改動設定。\n')
+    return 1
+  }
+  const target = matches[0]
+  if (target === undefined) {
     writeErr(`清單裡沒有「${key}」。跑 helm peer 看目前有哪些。\n`)
     return 1
   }
+  const next = read.peers.filter((p) => p !== target)
   if (!backupThenWrite(paths, next, write, writeErr, now)) return 1
   write(`移除了「${key}」，剩 ${next.length} 台。\n`)
   return 0

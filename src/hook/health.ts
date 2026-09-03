@@ -166,6 +166,11 @@ export interface ServeCheckDeps {
   bind: () => BindResult
 }
 
+/** probe 與 bind 的原因有時已經收尾，拼接前統一成一個句號。 */
+function withPeriod(text: string): string {
+  return `${text.replace(/[。.]+$/u, '')}。`
+}
+
 /**
  * serve 的四項檢查。
  *
@@ -176,13 +181,17 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
   const rec = deps.record
   const address = rec?.address ?? null
   const port = rec?.port ?? HELM_SERVE_PORT
+  const bound = deps.bind()
 
   const agent: Check = {
     name: 'helm serve 的 LaunchAgent',
-    ok: deps.loaded,
+    // 沒有可綁的位址時，install 刻意不寫 plist，這是正常狀態不是故障。
+    ok: deps.loaded || bound.kind === 'failed',
     detail: deps.loaded
       ? `${AGENT_LABEL} 已載入`
-      : `launchctl 沒有列出 ${AGENT_LABEL}。跑 helm install 安裝，或 launchctl load ~/Library/LaunchAgents/${AGENT_LABEL}.plist 手動載入。`,
+      : bound.kind === 'failed'
+        ? `這台機器沒有 tailnet 位址，所以 LaunchAgent 是刻意沒裝的。下一步：${withPeriod(bound.nextStep)}`
+        : `launchctl 沒有列出 ${AGENT_LABEL}。跑 helm install 安裝，或 launchctl load ~/Library/LaunchAgents/${AGENT_LABEL}.plist 手動載入。`,
   }
 
   const probe = address === null
@@ -193,10 +202,9 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
     ok: probe.kind === 'ok',
     detail: probe.kind === 'ok'
       ? `${address}:${port} 回了 200`
-      : `${probe.reason}。確認 helm serve 在跑：helm serve 手動起一次看它說什麼。`,
+      : `${withPeriod(probe.reason)}確認 helm serve 在跑：helm serve 手動起一次看它說什麼。`,
   }
 
-  const bound = deps.bind()
   const addrOk = address !== null && bound.kind === 'ok' && bound.address === address
   const addrCheck: Check = {
     // 與規格 §9 判準 3 用同一個說法：「這台機器現在的 tailnet 位址」，不是
@@ -208,7 +216,7 @@ export function serveChecks(deps: ServeCheckDeps): Check[] {
     detail: addrOk
       ? `${address} 仍然是這台機器的位址`
       : bound.kind === 'failed'
-        ? `拿不到目前的 Tailscale 位址：${bound.reason}。${bound.nextStep}。`
+        ? `拿不到目前的 Tailscale 位址：${withPeriod(bound.reason)}${withPeriod(bound.nextStep)}`
         : address === null
           ? `沒有 serve.json，不知道服務綁在哪裡，因此無從比對。這台機器現在的位址是 ${bound.address}。跑 helm install，或手動跑一次 helm serve。`
           : `服務綁在 ${address}，但這台機器現在的位址是 ${bound.address}。重跑 helm serve，或 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它重綁。`,
@@ -239,9 +247,9 @@ export interface PeerCheckDeps {
 export function peerChecks(deps: PeerCheckDeps): Check[] {
   if (deps.read.kind === 'invalid') {
     return [{
-      name: '其他機器的清單',
+      name: '其他機器',
       ok: false,
-      detail: `${deps.file} 讀不動：${deps.read.reason}。修好那個檔案，或砍掉它重新跑 helm peer add。`,
+      detail: `${deps.file} 讀不動：${withPeriod(deps.read.reason)}修好那個檔案，或砍掉它重新跑 helm peer add。`,
     }]
   }
   if (deps.read.peers.length === 0) {
@@ -259,7 +267,7 @@ export function peerChecks(deps: PeerCheckDeps): Check[] {
       ok: result.kind === 'ok',
       detail: result.kind === 'ok'
         ? `${peer.address} 通`
-        : `${result.reason}。確認那台機器醒著、helm serve 在跑；位址變了的話跑一次 helm peer add 重新加。`,
+        : `${withPeriod(result.reason)}確認那台機器醒著、helm serve 在跑；位址變了的話跑一次 helm peer add 重新加。`,
     }
   })
 }

@@ -27,7 +27,7 @@ export interface ServerDeps {
 }
 
 /** 迴圈位址的幾種寫法。只有綁在迴圈上時（測試）才收得到打過來的請求。 */
-const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1']
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]']
 
 /**
  * 這個 `Host` 是不是我們自己。
@@ -60,7 +60,8 @@ function hostOf(header: string): string {
   const h = header.trim().toLowerCase()
   if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1)
   const colon = h.lastIndexOf(':')
-  return colon === -1 ? h : h.slice(0, colon)
+  const host = colon === -1 ? h : h.slice(0, colon)
+  return host.replace(/\.$/u, '')
 }
 
 /**

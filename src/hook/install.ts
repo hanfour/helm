@@ -407,12 +407,26 @@ function installAgent(
   warnings: string[],
 ): void {
   if (!(deps.hasTailnetAddress ?? hasTailnetAddress())) {
-    warnings.push(
-      '這台機器現在沒有 tailnet 位址（沒有任何 utun 介面拿到 100.64.0.0/10 範圍的 IPv4），'
-      + '手機看板尚未啟用，LaunchAgent 也不會安裝（裝了只會每 5 分鐘重啟一次，永遠起不來）。'
-      + '確認 Tailscale 已安裝、已登入且這台機器在 tailnet 上，然後重跑 helm install。'
-      + '還沒安裝的話：brew install --cask tailscale。',
-    )
+    const plist = agentPlistPath(paths)
+    if (existsSync(plist)) {
+      // 只刪 plist 不會停止已載入的 job；先 bootout 才能解除 KeepAlive。
+      stopAgent(deps, steps, warnings)
+      rmSync(plist, { force: true })
+      steps.push(`已移除既有的 LaunchAgent ${plist}`)
+      warnings.push(
+        '這台機器現在沒有 tailnet 位址（沒有任何 utun 介面拿到 100.64.0.0/10 範圍的 IPv4），'
+        + `手機看板尚未啟用，既有的 LaunchAgent ${plist} 已移除，避免每 5 分鐘重啟一個起不來的服務。`
+        + '確認 Tailscale 已安裝、已登入且這台機器在 tailnet 上，然後重跑 helm install。'
+        + '還沒安裝的話：brew install --cask tailscale。',
+      )
+    } else {
+      warnings.push(
+        '這台機器現在沒有 tailnet 位址（沒有任何 utun 介面拿到 100.64.0.0/10 範圍的 IPv4），'
+        + '手機看板尚未啟用，LaunchAgent 也不會安裝（裝了只會每 5 分鐘重啟一次，永遠起不來）。'
+        + '確認 Tailscale 已安裝、已登入且這台機器在 tailnet 上，然後重跑 helm install。'
+        + '還沒安裝的話：brew install --cask tailscale。',
+      )
+    }
     return
   }
   const plist = agentPlistPath(paths)
@@ -512,12 +526,12 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
   // plist 與 serve.json 都是 helm 自己的檔案，不走 isOurScript 那條路徑
   // （那是給帶內容雜湊的腳本用的）。serve.json 描述的是一個正在跑的服務，
   // 服務收掉之後留著它，doctor 會拿它去比對一個不存在的東西。
+  stopAgent(deps, steps, warnings)
   for (const path of [agentPlistPath(paths), paths.serveFile]) {
     if (!existsSync(path)) continue
     rmSync(path, { force: true })
     steps.push(`已移除 ${path}`)
   }
-  stopAgent(deps, steps, warnings)
 
   // Uninstall must reach every folder helm might have written into, so an
   // unreadable preference falls back to the default here rather than giving

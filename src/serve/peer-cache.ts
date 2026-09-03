@@ -70,6 +70,7 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
   // 追蹤的話，清空它的唯一路徑（`settled()`）只有測試會走，而這個行程在
   // LaunchAgent 底下一跑就是好幾天。
   const pending = new Set<Promise<void>>()
+  let listed = new Set<string>()
   const report = deps.reportError ?? ((line: string) => { process.stderr.write(line) })
 
   /** 記下發出請求的時刻。內容原封不動：這一輪的結果還沒回來。 */
@@ -79,6 +80,8 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
   }
 
   function record(address: string, result: PeerFetchResult, at: number): void {
+    // 回應可能在 remove 之後才回來；未列出的位址不應重新進入快取。
+    if (!listed.has(address)) return
     const prev = table.get(address)
     table = new Map(table).set(address, {
       // 失敗時留著上一次成功的內容。
@@ -122,7 +125,7 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
     },
 
     refreshIfStale(peers, now) {
-      const listed = new Set(peers.map((p) => p.address))
+      listed = new Set(peers.map((p) => p.address))
       // 使用者跑過 `helm peer remove` 之後，那台的快取要跟著走，否則
       // 它會一直留在記憶體裡，而且重新加回來時看到的是一份舊資料。
       table = new Map([...table].filter(([address]) => listed.has(address)))
