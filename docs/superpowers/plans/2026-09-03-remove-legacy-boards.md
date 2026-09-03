@@ -65,7 +65,7 @@ grep -rn "menu.ts" src/cli/main.ts
 
 看到這兩者以外的消費者就停下來，在報告裡說明。
 
-- [ ] **Step 2: 刪掉四個檔案**
+- [ ] **Step 2: 刪掉兩個檔案**
 
 ```bash
 rm src/cli/menu.ts src/cli/menu.test.ts

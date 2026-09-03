@@ -1,22 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderSwiftBar } from './render/swiftbar.ts'
 import { renderTable } from './render/table.ts'
 import { renderSessions } from './render/sessions.ts'
 import { buildWidget } from './hook/widget.ts'
 import { UNEARNED_LABEL, isUnearnedClaim, statusOf } from './session-status.ts'
-import { taskLabelOf } from './task-status.ts'
 import type { Board } from './board.ts'
 import type { ProjectView } from './projects/group.ts'
 import type { SessionState } from './types.ts'
 
 /**
- * helm shows the same board through four faces: the SwiftBar menu, the
- * Übersicht widget, `helm status` and `helm sessions`. Three of the six bugs
- * found on 2026-08-13 were one face describing a session differently from
- * another — the menu bar counting projects while the desktop counted the same
- * thing differently, and `helm status` reporting 「已結束 142」 for sessions
- * `helm sessions` called 「沒有動靜」.
+ * helm shows the same board through three faces: the Übersicht widget,
+ * `helm status` and `helm sessions`. Three of the six bugs found on 2026-08-13
+ * were one face describing a session differently from another. Among them,
+ * the old menu bar counted projects differently from the desktop, and
+ * `helm status` reported 「已結束 142」 for sessions `helm sessions` called
+ * 「沒有動靜」.
  *
  * Each face has its own tests for its own formatting. This file asserts only
  * what has to hold *between* them, because that is the part no single face's
@@ -66,7 +64,7 @@ const board: Board = {
 /**
  * SESSIONS 裡有三個 crashed，aggregateStatus 的優先序讓專案永遠停在
  * 'crashed'，'done' 分支走不到。這裡另組一份沒有中斷的 board，才能真的驗到
- * 四個面在 done 上說的是同一句話。
+ * 三個面在 done 上說的是同一句話。
  */
 const DONE_SESSIONS: SessionState[] = [
   sess({ sessionId: 'd1', nativeStatus: 'idle', idleSince: NOW - 60_000 }),
@@ -84,7 +82,6 @@ const doneBoard: Board = {
   adapterFailures: [], prs: [], prDegraded: null,
 }
 
-const menu = () => renderSwiftBar(board, { nowMs: NOW, helmBin: HELM })
 const table = () => renderTable(board, { color: false, nowMs: NOW, all: false })
 const sessions = () => renderSessions(project, { color: false, nowMs: NOW, all: false })
 
@@ -108,39 +105,6 @@ const expectedLabel = (s: SessionState) =>
 const lineWith = (text: string, id: string) =>
   text.split('\n').find((l) => l.includes(id)) ?? ''
 
-test('每個 session 在選單列與 helm sessions 裡用的是同一個詞', () => {
-  // 這條守的是 session-status.ts 那句「Every face that renders a label has to
-  // ask this」。isUnearnedClaim 的分支特別容易漏 —— 它只對低信心的
-  // ended_clean 為真，而那正是 Codex 最常見的狀態。
-  const m = menu()
-  const s = sessions()
-  for (const session of SESSIONS) {
-    const want = expectedLabel(session)
-    const inMenu = lineWith(m, session.sessionId)
-    const inSessions = lineWith(s, session.sessionId)
-    assert.notEqual(inMenu, '', `選單列找不到 ${session.sessionId}`)
-    assert.notEqual(inSessions, '', `helm sessions 找不到 ${session.sessionId}`)
-    assert.ok(inMenu.includes(want), `選單列對 ${session.sessionId} 用的不是「${want}」：${inMenu}`)
-    assert.ok(inSessions.includes(want), `helm sessions 對 ${session.sessionId} 用的不是「${want}」：${inSessions}`)
-  }
-})
-
-test('低信心的 session 在兩個面都帶問號', () => {
-  // 形狀清單跟著 glyphs.ts 的 SHAPE 走：●（busy）◆（done）○（idle）.（ended）
-  // ✕（crashed）。原本只認 ●? / ○?，ended 從 ● 改成 . 之後 endelow_ 那筆
-  // 就測不到了。
-  const m = menu()
-  const s = sessions()
-  for (const session of SESSIONS) {
-    const low = session.lifecycleConfidence === 'low'
-    for (const [face, text] of [['選單列', m], ['helm sessions', s]] as const) {
-      const line = lineWith(text, session.sessionId)
-      assert.equal(/[●◆○.✕]\?/.test(line), low,
-        `${face} 對 ${session.sessionId}（信心 ${session.lifecycleConfidence}）的問號不對：${line}`)
-    }
-  }
-})
-
 test('helm status 的摘要用的詞跟 helm sessions 一致', () => {
   // 實際發生過：摘要寫「已結束 142」，其中 5 個在 helm sessions 是「沒有動靜」。
   const summary = table().split('\n').find((l) => l.includes('個專案')) ?? ''
@@ -154,15 +118,9 @@ test('helm status 的摘要用的詞跟 helm sessions 一致', () => {
   }
 })
 
-test('選單列與桌面的標題完全一樣', () => {
-  // 兩份計數邏輯，一份在 TS 一份在 widget 的 template literal 裡。
-  const menuTitle = (menu().split('\n')[0] ?? '').replace(/^⚓ ?/, '').split(' |')[0] ?? ''
-  assert.equal(menuTitle === '' ? '都閒著' : menuTitle, widgetTitle().word)
-})
-
 test('標題的數字跟 helm status 摘要的同一個詞對得上', () => {
   // 標題只講優先序最高的那個狀態，摘要全部列出。兩者對同一個詞必須同一個數字。
-  const title = (menu().split('\n')[0] ?? '').replace(/^⚓ ?/, '').split(' |')[0] ?? ''
+  const title = widgetTitle().word
   const m = /^(\d+) (.+?)\??$/.exec(title)
   const count = m?.[1]
   const word = m?.[2]
@@ -177,31 +135,14 @@ test('標題的數字跟 helm status 摘要的同一個詞對得上', () => {
 })
 
 test('標題帶問號時，摘要對同一個詞也帶問號', () => {
-  const title = (menu().split('\n')[0] ?? '').replace(/^⚓ ?/, '').split(' |')[0] ?? ''
+  const title = widgetTitle().word
   const summary = table().split('\n').find((l) => l.includes('個專案')) ?? ''
   assert.equal(title.endsWith('?'), /已中斷 \d+\?/.test(summary),
     `標題「${title}」與摘要「${summary}」對不確定性的說法不一致`)
 })
 
-test('任務狀態在選單列與 helm sessions 用同一個詞', () => {
-  const m = menu()
-  const s = sessions()
-  for (const session of SESSIONS) {
-    const want = taskLabelOf(session.taskStatus)
-    const inMenu = lineWith(m, session.sessionId)
-    const inSessions = lineWith(s, session.sessionId)
-    if (want === null) {
-      assert.doesNotMatch(inMenu, /任務/, `選單列對沒問過的 ${session.sessionId} 畫了東西：${inMenu}`)
-      assert.doesNotMatch(inSessions, /任務/, `helm sessions 同上：${inSessions}`)
-      continue
-    }
-    assert.ok(inMenu.includes(want), `選單列對 ${session.sessionId} 用的不是「${want}」：${inMenu}`)
-    assert.ok(inSessions.includes(want), `helm sessions 對 ${session.sessionId} 用的不是「${want}」：${inSessions}`)
-  }
-})
-
 test('helm status 與桌面標題都不畫任務狀態', () => {
-  // 上一條測試守的是「兩個面用同一個詞」；這條守的是另一半——「另外兩個面
+  // 這條守的是「另外兩個面
   // 什麼都不畫」。render/table.ts 是一個專案一列的整案（見該檔開頭的說明），
   // task status 是單一 session 的判斷，塞進整案列會是哪個 session 的？桌面
   // 標題同理，只算行程狀態的數量。SESSIONS 裡已經有帶 taskStatus 的 session
@@ -212,26 +153,20 @@ test('helm status 與桌面標題都不畫任務狀態', () => {
   assert.doesNotMatch(title.word, /任務/, `桌面標題不該畫任務狀態：${title.word}`)
 })
 
-test('沒有中斷時，四個面都說「跑完了」而不是「在跑」', () => {
-  const m = renderSwiftBar(doneBoard, { nowMs: NOW, helmBin: HELM })
+test('沒有中斷時，三個面都說「跑完了」而不是「在跑」', () => {
   const t = renderTable(doneBoard, { color: false, nowMs: NOW, all: false })
   const s = renderSessions(doneProject, { color: false, nowMs: NOW, all: false })
   const w = widgetTitle(doneBoard)
 
   for (const session of DONE_SESSIONS.filter((sess) => sess.sessionId.startsWith('d'))) {
-    const inMenu = lineWith(m, session.sessionId)
     const inSessions = lineWith(s, session.sessionId)
-    assert.notEqual(inMenu, '', `選單列找不到 ${session.sessionId}`)
     assert.notEqual(inSessions, '', `helm sessions 找不到 ${session.sessionId}`)
-    assert.ok(inMenu.includes('跑完了'), `選單列對 ${session.sessionId} 沒說「跑完了」：${inMenu}`)
     assert.ok(inSessions.includes('跑完了'), `helm sessions 對 ${session.sessionId} 沒說「跑完了」：${inSessions}`)
   }
 
   // done 排在 busy 前面：專案聚合狀態該是「跑完了」，標題不該說「在跑」。
-  const menuTitle = (m.split('\n')[0] ?? '').replace(/^⚓ ?/, '').split(' |')[0] ?? ''
-  assert.match(menuTitle, /^2 跑完/, `選單列標題：${menuTitle}`)
-  assert.equal(menuTitle, w.word, '選單列與桌面標題要一致')
-  assert.doesNotMatch(menuTitle, /在跑/, `標題不該說在跑：${menuTitle}`)
+  assert.match(w.word, /^2 跑完/, `桌面標題：${w.word}`)
+  assert.doesNotMatch(w.word, /在跑/, `標題不該說在跑：${w.word}`)
 
   const summary = t.split('\n').find((l) => l.includes('個專案')) ?? ''
   assert.match(summary, /跑完了 2/, `helm status 摘要：${summary}`)
