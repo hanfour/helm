@@ -125,7 +125,9 @@ git commit -m "refactor: 拿掉 helm menu 與選單列的輸出格式"
 - Delete: `src/hook/widget.ts`、`src/hook/widget.test.ts`、`src/hook/ubersicht.ts`、`src/hook/ubersicht.test.ts`、`src/hook/swiftbar.ts`、`src/hook/swiftbar.test.ts`、`src/render/swiftbar.ts`、`src/render/swiftbar.test.ts`、`src/hook/app-present.ts`、`src/hook/scan-dir.ts`、`src/hook/scan-dir.test.ts`、`src/hook/defaults.ts`、`src/hook/defaults.test.ts`、`src/hook/test-prefs.ts`
 - Modify: `src/hook/health.ts`、`src/hook/install.ts`、`src/cli/status.ts`、`src/faces.test.ts`、`src/hook/referenced.test.ts`
 - 不用改（但要跑 Step 6 確認）：`src/cli/doctor.ts`、`src/cli/install.ts`、`src/cli/status-cli.test.ts`
-- Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`（`src/hook/install.test.ts` 也要看）、`src/cli/doctor.test.ts`
+- Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`（`src/hook/install.test.ts` 也要看）、`src/cli/doctor.test.ts`、`src/cli/main.test.ts`
+
+**清單以外的檔案怎麼辦**：`npm run typecheck` 抓不到「跑子行程再比對輸出」這一類的相依，而這個 repo 有好幾條那種端對端測試。如果你發現清單以外的檔案只是**引用了被刪掉的東西**（import 一個沒了的模組、斷言一個沒了的檢查項），一併處理並在回報的 `files_modified` 裡列出來，不要停。只有在**需要改變設計**時才停（例如某個功能該保留但要換一個實作方式，或者你發現這一輪的前提本身有問題）。
 
 **Interfaces:**
 - Consumes: Task 1 之後 `helm menu` 這個指令已經不存在
@@ -234,24 +236,39 @@ rm src/hook/widget.ts src/hook/widget.test.ts \
 
 `app-present.ts` 與 `test-prefs.ts` 沒有自己的測試檔。
 
-- [ ] **Step 8: 清掉測試裡的引用**
+- [ ] **Step 8: 改寫 main.test.ts 那條端對端隔離測試**
+
+`src/cli/main.test.ts` 約 76 到 89 行有一條測試「HELM_FAKE_HOME 也要隔離偏好」。它跑一個真的 `helm doctor` 子行程，然後在輸出裡找含 `SwiftBar` 的那一行，確認它沒有提到假家目錄以外的路徑。它守的是這個專案兩次污染事件的防線：假家目錄看起來像隔離，但偏好資料庫是整台機器共用的。
+
+SwiftBar 那一項不存在之後，那個觀察窗口就沒了。**不要刪掉這條測試**，把它改成不依賴任何特定檢查項的一般化版本：掃過 `doctor` 輸出的每一行，凡是含 `/Users/` 的都必須落在那個假家目錄底下。
+
+```ts
+  const leaked = r.out.split('\n').filter((l) => l.includes('/Users/') && !l.includes(h))
+  assert.deepEqual(leaked, [], `doctor 的輸出提到了假家目錄以外的路徑：\n${leaked.join('\n')}`)
+```
+
+註解裡那段關於兩次污染事件的說明保留，把「SwiftBar 資料夾」那個例子改成仍然成立的說法。
+
+**跑一次確認它不是空測試**：在假家目錄底下 `helm doctor` 應該至少印出一條含 `/Users/` 的路徑（沒裝 hook、沒有 serve.json 之類的失敗項會印路徑）。如果一條都沒有，那條測試就變成永遠會過的空測試，回報時說明這件事。
+
+- [ ] **Step 9: 清掉測試裡的引用**
 
 - `src/faces.test.ts`：拿掉 `buildWidget` 的 import 與每一處用到它的斷言。**保留這個檔案與它開頭那段關於三個真實 bug 的註解**，把描述改成現在實際比對的那幾個面。加上前面說的兩筆（刪掉沒有呼叫端的 `sessions` 輔助、改寫那句失去前指對象的註解）。
 - `src/hook/referenced.test.ts`：刪掉 `buildWidget` 的 import 與那條「從 widget 抽出 command 裡的路徑」的測試。`referencedPaths` 其餘的測試留著，**`referenced.ts` 本身不能刪**。
 - `src/hook/health.test.ts`：`checksOf` 輔助預設注入的六個看板欄位拿掉，兩項檢查各自的測試整條刪掉，`test-prefs.ts` 的 import 也拿掉。
 - `src/cli/install.test.ts`、`src/cli/doctor.test.ts`：對應的注入與斷言同樣處理。
 
-- [ ] **Step 9: 型別檢查**
+- [ ] **Step 10: 型別檢查**
 
 Run: `npm run typecheck`
 Expected: 沒有錯誤。這是這個 task 最重要的一步：刪過頭只有 tsc 抓得到。
 
-- [ ] **Step 10: 測試**
+- [ ] **Step 11: 測試**
 
 Run: `npm test 2>&1 | tail -5`
 Expected: 全過（你的沙箱會有幾十條因為 ps、TCP listen、defaults 而失敗的，那些照實回報）。測試數應該落在 1150 到 1250。
 
-- [ ] **Step 11: 實際看一次 doctor**
+- [ ] **Step 12: 實際看一次 doctor**
 
 ```bash
 node --no-warnings src/cli/main.ts doctor 2>&1 | head -12
@@ -259,7 +276,7 @@ node --no-warnings src/cli/main.ts doctor 2>&1 | head -12
 
 Expected: 不再有 SwiftBar 與 Übersicht 兩項，其餘每一項都在。你的沙箱可能讓某些檢查失敗，那不影響這一步要看的東西（那兩項在不在）。
 
-- [ ] **Step 12: Commit**
+- [ ] **Step 13: Commit**
 
 不要 commit，由交辦的人處理。
 
