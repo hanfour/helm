@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { runInstall, runUninstall } from './install.ts'
 import { captureSync, scaffoldHome, SCRATCH } from './test-helpers.ts'
 
@@ -17,6 +18,11 @@ const FAKE = {
 
 const settingsOf = (home: string): unknown =>
   JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'))
+
+function stamped(body: string, comment: '#' | '//'): string {
+  const digest = createHash('sha256').update(body).digest('hex').slice(0, 16)
+  return `${body}${comment} helm-content:${digest}\n`
+}
 
 test('安裝成功回 0 並逐項印出做了什麼', () => {
   const r = captureSync(scaffoldHome([]), () => runInstall([], FAKE))
@@ -127,4 +133,38 @@ test('uninstall 不刪機器清單', () => {
   writeFileSync(file, '{"peers":[{"name":"mac-mini","address":"100.64.0.1"}]}', 'utf8')
   captureSync(home, () => runUninstall([], FAKE))
   assert.equal(existsSync(file), true)
+})
+
+test('install 清掉自己裝過的 SwiftBar plugin 與 Übersicht widget', () => {
+  const home = scaffoldHome([])
+  const plugin = join(home, 'SwiftBar', 'helm.5s.sh')
+  const widget = join(home, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx')
+  mkdirSync(dirname(plugin), { recursive: true })
+  mkdirSync(dirname(widget), { recursive: true })
+  writeFileSync(plugin, stamped('#!/bin/sh\necho x\n', '#'), 'utf8')
+  writeFileSync(widget, stamped('export const x = 1\n', '//'), 'utf8')
+
+  const r = captureSync(home, () => runInstall([], FAKE))
+
+  assert.equal(existsSync(plugin), false)
+  assert.equal(existsSync(widget), false)
+  assert.match(r.out, /helm\.5s\.sh/)
+  assert.match(r.out, /helm\.jsx/)
+})
+
+test('install 不動沒有標記的檔案', () => {
+  const home = scaffoldHome([])
+  const plugin = join(home, 'SwiftBar', 'helm.5s.sh')
+  mkdirSync(dirname(plugin), { recursive: true })
+  writeFileSync(plugin, '#!/bin/sh\necho 這是別人寫的\n', 'utf8')
+
+  captureSync(home, () => runInstall([], FAKE))
+
+  assert.equal(existsSync(plugin), true)
+})
+
+test('看板檔案都不在時，install 不提它們的檔名', () => {
+  const r = captureSync(scaffoldHome([]), () => runInstall([], FAKE))
+  assert.doesNotMatch(r.out, /helm\.5s\.sh|helm\.jsx/)
+  assert.doesNotMatch(r.err, /helm\.5s\.sh|helm\.jsx/)
 })

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -46,6 +47,11 @@ function home(settings?: object): string {
     writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify(settings, null, 2))
   }
   return h
+}
+
+function stamped(body: string, comment: '#' | '//'): string {
+  const digest = createHash('sha256').update(body).digest('hex').slice(0, 16)
+  return `${body}${comment} helm-content:${digest}\n`
 }
 
 const readSettings = (h: string): unknown =>
@@ -461,7 +467,10 @@ test('uninstall 也清得掉搬家前那個位置的 plugin', () => {
   installHook(paths, DEPS)
   const legacy = join(h, 'Library', 'Application Support', 'SwiftBar', 'helm.5s.sh')
   mkdirSync(dirname(legacy), { recursive: true })
-  writeFileSync(legacy, '#!/bin/sh\nexec helm menu\n# HELM_LIVE_MARKER\n')
+  writeFileSync(
+    legacy,
+    stamped('#!/bin/sh\nexec helm menu\n# HELM_LIVE_MARKER\n', '#'),
+  )
 
   uninstallHook(paths, DEPS)
   assert.equal(existsSync(legacy), false, '舊位置的 plugin 也要清掉')

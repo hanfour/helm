@@ -60,13 +60,6 @@ function home(): string {
 const marker = (sessionId: string) =>
   JSON.stringify({ sessionId, ts: 0, toolName: 'Bash', summary: 'x' })
 
-
-/**
- * Both apps are reported as installed by default, and never probed for real.
- * Reading /Applications made every menu-bar and desktop assertion conditional
- * on the machine running the suite — which is to say, on a CI box they
- * asserted nothing at all.
- */
 const SCRATCH_HOME = tmpdir()
 
 const INSTALL_DEPS = {

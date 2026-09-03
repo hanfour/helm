@@ -34,14 +34,13 @@ const defaultWidgetDir = (paths: HelmPaths): string =>
  * Stamped into every generated file so helm can tell "I wrote this and it is
  * untouched" from "I wrote this and the user has since edited it".
  *
- * The marker alone cannot: it sits on line one and nobody deletes it. The file
- * may still have been edited, so every edit must be checked before replacement.
+ * The marker alone cannot prove that: the file may still have been edited, so
+ * every edit must be checked before replacement.
  */
 const HASH_LABEL = 'helm-content'
 
 function stamped(body: string, comment: string): string {
-  const digest = createHash('sha256').update(body).digest('hex').slice(0, 16)
-  return `${body}${comment} ${HASH_LABEL}:${digest}\n`
+  return `${body}${comment} ${HASH_LABEL}:${contentDigest(body)}\n`
 }
 
 /**
@@ -54,16 +53,48 @@ function stamped(body: string, comment: string): string {
  * or a position has no reason to remove it.
  */
 function isUnmodified(path: string): boolean {
-  let body: string
+  const file = readStampedFile(path)
+  if (file === null) return false
+  return file.stamp === null || stampMatches(file.stamp)
+}
+
+/** Deletion requires proof that the file is ours; an old unstamped file is not proof. */
+function isStampedUnmodified(path: string): boolean {
+  const file = readStampedFile(path)
+  return file !== null && file.stamp !== null && stampMatches(file.stamp)
+}
+
+interface ContentStamp {
+  body: string
+  digest: string
+}
+
+interface StampedFile {
+  stamp: ContentStamp | null
+}
+
+function readStampedFile(path: string): StampedFile | null {
+  if (isSymlink(path)) return null
   try {
-    body = readFileSync(path, 'utf8')
+    const content = readFileSync(path, 'utf8')
+    return { stamp: extractContentStamp(content) }
   } catch {
-    return false
+    return null
   }
-  const match = new RegExp(`^(?:#|//) ${HASH_LABEL}:([0-9a-f]{16})\\n$`, 'm').exec(body)
-  if (match?.[1] === undefined) return true
-  const original = body.slice(0, body.length - match[0].length)
-  return createHash('sha256').update(original).digest('hex').slice(0, 16) === match[1]
+}
+
+function extractContentStamp(content: string): ContentStamp | null {
+  const match = new RegExp(`^(?:#|//) ${HASH_LABEL}:([0-9a-f]{16})\\n$`, 'm').exec(content)
+  if (match?.[1] === undefined || match.index + match[0].length !== content.length) return null
+  return { body: content.slice(0, match.index), digest: match[1] }
+}
+
+function stampMatches(stamp: ContentStamp): boolean {
+  return contentDigest(stamp.body) === stamp.digest
+}
+
+function contentDigest(body: string): string {
+  return createHash('sha256').update(body).digest('hex').slice(0, 16)
 }
 
 export interface InstallDeps {
@@ -230,6 +261,12 @@ function apply(
     warnings,
   )
 
+  isolate(
+    '舊看板檔案',
+    () => removeLegacyBoards(paths, steps, warnings),
+    warnings,
+  )
+
   if (!onPath(dirname(wrapper))) {
     warnings.push(`${dirname(wrapper)} 不在 PATH 上，直接打 helm 會找不到。把它加進 shell 設定即可。`)
   }
@@ -333,6 +370,37 @@ function stopAgent(deps: InstallDeps, steps: string[], warnings: string[]): void
   )
 }
 
+function legacyBoardPaths(paths: HelmPaths): string[] {
+  return [
+    join(defaultPluginDir(paths), PLUGIN_NAME),
+    // 舊版的預設位置，避免留下還會被 SwiftBar 掃到的 plugin。
+    join(paths.home, 'Library', 'Application Support', 'SwiftBar', PLUGIN_NAME),
+    join(defaultWidgetDir(paths), WIDGET_NAME),
+  ]
+}
+
+function removeLegacyBoards(paths: HelmPaths, steps: string[], warnings: string[]): void {
+  let found = false
+  for (const path of legacyBoardPaths(paths)) {
+    if (!existsSync(path)) continue
+    found = true
+    if (!isStampedUnmodified(path)) {
+      warnings.push(
+        `${path} 沒有可核對的 helm-content 標記或內容已變更，保留未刪。確認不需要後請自行刪除。`,
+      )
+      continue
+    }
+    rmSync(path, { force: true })
+    steps.push(`已移除 ${path}`)
+  }
+  if (found) {
+    warnings.push(
+      '這次只檢查三個預設位置，且只移除帶有正確 helm-content 標記的檔案；'
+      + '自訂掃描位置與舊版未標記檔案未處理，請自行檢查。',
+    )
+  }
+}
+
 export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallReport {
   const steps: string[] = []
   const warnings: string[] = []
@@ -388,28 +456,19 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
     steps.push(`已移除 ${path}`)
   }
 
-  // Uninstall must reach every default folder helm might have written into,
-  // including the old SwiftBar location.
-  for (const path of [
-    wrapperPath(paths),
-    join(defaultPluginDir(paths), PLUGIN_NAME),
-    // The pre-rename default, so an install from before this moved still
-    // gets cleaned up rather than left running.
-    join(paths.home, 'Library', 'Application Support', 'SwiftBar', PLUGIN_NAME),
-    join(defaultWidgetDir(paths), WIDGET_NAME),
-    // Only written when somebody else's `helm` occupies ~/.local/bin, but it
-    // is helm's file either way and uninstall must not leave it behind.
-    join(paths.helmHome, 'run-helm.sh'),
-  ]) {
-    if (!isOurScript(path)) continue
-    // Written by helm, then edited by the user. Deleting it would throw away
-    // work helm's own file header invited them to do.
-    if (!isUnmodified(path)) {
-      warnings.push(`${path} 你改過了，保留未刪。不需要的話請自行刪除。`)
+  removeLegacyBoards(paths, steps, warnings)
+  for (const path of [wrapperPath(paths), join(paths.helmHome, 'run-helm.sh')]) {
+    if (isStampedUnmodified(path)) {
+      rmSync(path, { force: true })
+      steps.push(`已移除 ${path}`)
       continue
     }
-    rmSync(path, { force: true })
-    steps.push(`已移除 ${path}`)
+    // Written by helm, then edited by the user. Deleting it would throw away
+    // work helm's own file header invited them to do.
+    const file = readStampedFile(path)
+    if (file !== null && file.stamp !== null && isOurScript(path)) {
+      warnings.push(`${path} 你改過了，保留未刪。不需要的話請自行刪除。`)
+    }
   }
 
   // live/ and cache.json stay. They are the user's own history, and deleting
