@@ -63,7 +63,7 @@ export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}):
     dataSources(paths),
     registryParse(paths, board),
     prefsHealth(paths, board),
-    runtimePaths(paths, deps),
+    runtimePaths(paths),
     ...serveChecks({
       // `??` 在這裡會讓注入的 `null` 落回真實讀取，測試就沒辦法表達
       // 「沒有 serve.json」這個狀態，所以改用 `in` 判斷有沒有被注入過。
@@ -448,23 +448,33 @@ function prefsHealth(paths: HelmPaths, board: Board): Check {
  * `hook 錯誤紀錄` check cannot cover this either: the failure happens before
  * record.mjs is loaded, so nothing is ever written to the log and it reports
  * "no errors" precisely when the hook is dead.
+ *
+ * 這項檢查是在移除舊看板後才需要單獨存在。原本 SwiftBar plugin 與 Übersicht
+ * widget 的內容都會 `exec` 這個 wrapper，舊的執行路徑檢查會透過
+ * `referencedPaths` 間接確認它。兩個檔案移除後，wrapper 仍是 hook 的依賴，
+ * 必須直接檢查。
  */
-function runtimePaths(paths: HelmPaths, deps: CheckDeps): Check {
-  const missing = artefacts(paths, deps).flatMap(({ label, needs }) =>
-    needs.filter((p) => !existsSync(p)).map((p) => `${label} 指向的 ${p} 不存在`))
+function runtimePaths(paths: HelmPaths): Check {
+  const wrapper = wrapperPath(paths)
+  const missing = artefacts(paths).flatMap(({ label, needs }) =>
+    needs.filter((p) => !existsSync(p)).map((p) =>
+      label === 'helm wrapper' && p === wrapper
+        ? `${label} ${p} 不存在`
+        : `${label} 指向的 ${p} 不存在`,
+    ))
 
   if (missing.length === 0) {
     return {
       name: '執行路徑',
       ok: true,
-      detail: artefacts(paths, deps).length === 0 ? '尚未安裝，沒有需要檢查的路徑。' : '都在',
+      detail: artefacts(paths).length === 0 ? '尚未安裝，沒有需要檢查的路徑。' : '都在',
     }
   }
   return {
     name: '執行路徑',
     ok: false,
     detail: `${missing.join('；')}。`
-      + '這通常是 Node 升級刪掉了舊版本，或 repo 搬了位置。重跑 helm install 就會指向新的路徑。',
+      + '這通常是 Node 升級刪掉了舊版本，或 repo 搬了位置。確認路徑後重新跑 helm install，讓 helm 重新安裝這些檔案。',
   }
 }
 
@@ -498,7 +508,7 @@ interface Artefact {
   needs: string[]
 }
 
-function artefacts(paths: HelmPaths, deps: CheckDeps): Artefact[] {
+function artefacts(paths: HelmPaths): Artefact[] {
   const found: Artefact[] = []
 
   const wrapper = wrapperPath(paths)

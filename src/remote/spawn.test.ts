@@ -3,11 +3,9 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { buildRefreshEnv, refreshArgs, spawnPrRefresh } from './spawn.ts'
 
-test('PATH 補上常見的套件管理器路徑 —— gh 不在 launchd 的裸 PATH 裡', () => {
-  // 這是整個 P5 在真實部署下從沒成功過的原因：LaunchAgent 啟動的 helm 行程
-  // 拿到 /usr/bin:/bin:/usr/sbin:/sbin，而 gh 裝在 /opt/homebrew/bin。
-  // 使用者看到的是「找不到 gh，安裝方式：brew install gh」—— 叫他去裝一個
-  // 已經裝好的東西。
+test('背景 PR 更新的 PATH 補上常見套件管理器路徑', () => {
+  // `helm status` 與 `helm sessions` 通常繼承使用者的 shell PATH，但背景子行程
+  // 仍要處理沒有 PATH 或只有系統目錄的環境，才能找到套件管理器安裝的 `gh`。
   const env = buildRefreshEnv({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })
   assert.match(env['PATH'] ?? '', /\/opt\/homebrew\/bin/)
   assert.match(env['PATH'] ?? '', /\/usr\/local\/bin/)
@@ -20,7 +18,8 @@ test('已經在 PATH 裡的不重複加', () => {
   assert.equal(parts.filter((p) => p === '/opt/homebrew/bin').length, 1)
 })
 
-test('完全沒有 PATH 時也給得出一份 —— launchd 的 GUI 行程就是這樣', () => {
+test('完全沒有 PATH 時也給得出一份', () => {
+  // 沒有 PATH 時使用系統預設，再補上常見套件管理器的目錄。
   const env = buildRefreshEnv({})
   assert.match(env['PATH'] ?? '', /\/usr\/bin/)
   assert.match(env['PATH'] ?? '', /\/opt\/homebrew\/bin/)

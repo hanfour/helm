@@ -47,9 +47,8 @@ export function readMeta(path: string): RolloutMeta | null {
   const sessionId = payload['session_id'] ?? payload['id']
   const cwd = payload['cwd']
   if (typeof sessionId !== 'string' || sessionId === '') return null
-  // Absolute only, for the same reason `scan-dir.ts` insists on it: a relative
-  // path would attach the session to a project under whatever directory helm
-  // happened to be run from.
+  // 只接受絕對路徑，否則同一份 session 會依 helm 當時的工作目錄被掛到不同
+  // 的專案上。
   if (typeof cwd !== 'string' || !isAbsolute(cwd)) return null
 
   // Measured 2026-08-14: present as a string in all 196 rollouts here, spanning

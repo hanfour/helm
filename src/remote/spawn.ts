@@ -5,15 +5,14 @@ import type { HelmPaths } from '../paths.ts'
 const ENTRY = fileURLToPath(new URL('../cli/main.ts', import.meta.url))
 
 /**
- * Where package managers put `gh`, in the order they should be searched.
+ * 常見套件管理器放置 `gh` 的目錄，依搜尋順序排列。
  *
- * `helm serve` runs under a LaunchAgent and inherits launchd's bare PATH,
- * `/usr/bin:/bin:/usr/sbin:/sbin` — and `gh` is in none of those. Measured:
- * the entire PR feature had never once succeeded in its real deployment
- * path, and the failure surfaced as「找不到 gh，安裝方式：brew install gh」to a
- * user who had gh installed all along.
+ * `buildRefreshEnv` 只供 `helm status` 與 `helm sessions` 觸發的背景 PR 更新使用，
+ * `helm serve` 傳入 `NO_PR_REFRESH`，不會走這個子行程。呼叫端通常會帶著使用者的
+ * shell PATH，但 wrapper 或其他執行環境可能沒有 PATH，或只有系統目錄，所以先
+ * 保留原本的 PATH，沒有時使用 `/usr/bin:/bin:/usr/sbin:/sbin`，再補上這些目錄。
  *
- * `pgrep` and `lsof` need no such help; both are in the bare PATH.
+ * `pgrep` 和 `lsof` 不需要補充，兩者都在系統 PATH 裡。
  */
 const TOOL_DIRS = [
   '/opt/homebrew/bin',
@@ -51,16 +50,13 @@ export function refreshArgs(entry: string = ENTRY): string[] {
  * `detached`, `unref`, and `stdio: 'ignore'` are required together so the
  * parent can finish while the background refresh continues.
  *
- * The interpreter is `process.execPath` rather than `node` — under a version
- * manager that resolves to the real binary, even when a LaunchAgent supplies
- * only the bare PATH.
+ * The interpreter is `process.execPath` rather than `node`, so it keeps using
+ * the binary that launched this command even when the inherited PATH is minimal.
  */
 /** Returns whether a process was actually started. */
 export function spawnPrRefresh(paths: HelmPaths): boolean {
-  // Same guard as `defaults.ts`, and for the same reason. Making the caller
-  // inject a no-op was not enough: every call site has to remember, and the
-  // ones that forgot forked a real `gh` and overwrote the user's real
-  // ~/.helm/prs.json on every `npm test`. The protection belongs down here.
+  // 測試執行時不能讓這裡 fork 真實的 `gh` 並寫入使用者的 `~/.helm/prs.json`。
+  // 護欄放在實際建立子行程的地方，這樣所有呼叫端都會受到保護。
   if (process.env['HELM_NO_REAL_PREFS'] === '1') return false
 
   const child = spawn(process.execPath, refreshArgs(), {

@@ -23,16 +23,15 @@ test('從 wrapper 抽出釘住的 node 與進入點', () => {
   assert.deepEqual(referencedPaths(wrapper), ['/abs/node', '/repo/src/cli/main.ts'])
 })
 
-test('從 SwiftBar plugin 抽出它依賴的 wrapper', () => {
-  // The script is only a thin handoff. When the wrapper it calls disappears,
-  // it fails before the command can run, while a file-existence-only check
-  // would still report the script as healthy.
-  const plugin = "#!/bin/sh\nexec '/h/.local/bin/helm' menu\n# HELM_LIVE_MARKER\n"
-  assert.deepEqual(referencedPaths(plugin), ['/h/.local/bin/helm'])
+test('從 Codex hook 指令抽出它依賴的絕對路徑', () => {
+  const cmd = buildHookCommand('/h/.helm/live', '/h/.helm/e.log', '/repo/record.mjs', '/abs/node', 'codex')
+  assert.deepEqual(referencedPaths(cmd), [
+    '/abs/node', '/repo/record.mjs', '/h/.helm/live', '/h/.helm/e.log',
+  ])
 })
 
-test('只抽絕對路徑 —— status、--json、menu 這些不是檔案', () => {
-  assert.deepEqual(referencedPaths(`exec '/a/b' 'status' '--json' 'menu'`), ['/a/b'])
+test('只抽絕對路徑，命令參數不是檔案', () => {
+  assert.deepEqual(referencedPaths(`exec '/a/b' 'status' '--json' 'sessions'`), ['/a/b'])
 })
 
 test('路徑含跳脫的單引號時還原成原樣', () => {

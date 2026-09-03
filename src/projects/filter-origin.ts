@@ -3,9 +3,8 @@ import type { SessionState } from '../types.ts'
 /**
  * 預設只列使用者自己開的 session。
  *
- * 這台機器上 898 個 transcript 有 733 個是 `sdk-cli`，corpus 一個專案就佔
- * 795 個 session。不過濾的話「跑完了」第一天就會被批次任務淹掉：一次跑 261
- * 個，摘要會說「261 跑完了」。
+ * 不過濾的話，終端機的 `helm status` 與 `helm sessions` 都會被批次任務淹掉，
+ * 使用者真正開的 session 反而難找。摘要會說「跑完了 261」。
  *
  * 兩個例外，都是「壞掉的東西不該被過濾規則藏起來」：
  *

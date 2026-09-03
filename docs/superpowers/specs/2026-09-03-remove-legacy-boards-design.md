@@ -26,7 +26,7 @@ helm 有四個呈現面：SwiftBar 選單列、Übersicht 桌面 widget、`helm 
 ### 目標
 
 1. 移除 SwiftBar 與 Übersicht 的整合，程式碼與測試一起走
-2. 使用者機器上已經裝的兩個檔案要被清掉，不留孤兒
+2. 清理使用者機器上三個固定位置中，帶正確標記且內容未變更的舊看板檔案
 3. 其餘每一個指令與頁面的輸出**完全不變**
 
 ### 非目標
@@ -65,7 +65,7 @@ helm 有四個呈現面：SwiftBar 選單列、Übersicht 桌面 widget、`helm 
 | `src/cli/doctor.ts`、`src/cli/install.ts` | **不用改**。兩者都只是展開 `currentPrefs()` 的整包，而那個函式留著 |
 | `src/cli/main.ts` | 拿掉 `case 'menu'` 與 USAGE 裡那一行 |
 | `src/faces.test.ts` | 見 §7 |
-| `src/remote/spawn.ts` | 註解說 `TOOL_DIRS` 與 `detached` 是為了「看板跑在 SwiftBar 與 Übersicht 底下」。**機制不能動**：`helm serve` 也跑在 LaunchAgent 底下，PATH 一樣只有四個目錄。改寫理由，不改程式碼 |
+| `src/remote/spawn.ts` | 改寫 `TOOL_DIRS` 與 `detached` 的理由。`spawnPrRefresh` 只由 `helm status` 與 `helm sessions` 觸發，`helm serve` 傳入 `NO_PR_REFRESH`。**機制不能動**，不改程式碼 |
 | `src/adapters/registry.ts`、`src/projects/filter-origin.ts`、`src/adapters/codex/processes.ts`、`src/cli/open.ts` | 註解提到那兩個 app，改寫成仍然成立的說法 |
 
 ## 5. 不能刪
@@ -76,7 +76,9 @@ helm 有四個呈現面：SwiftBar 選單列、Übersicht 桌面 widget、`helm 
 
 install 裝過兩個檔案：SwiftBar 的 plugin（`helm.5s.sh`）與 Übersicht 的 widget（`helm.jsx`）。程式碼刪掉之後它們變成孤兒，而那個 plugin 的內容是去跑 `helm menu`，那個指令屆時不存在。哪天 SwiftBar 被打開，使用者會看到一個沒有來源可查的錯誤。
 
-`helm install` 這一版要偵測並移除它們，做了什麼要印出來。判斷「這是不是 helm 裝的」用 `install.ts` 既有的 `helm-content:` 雜湊標記，別人放在同一個目錄的東西不動。找不到那兩個檔案時一個字都不多說。
+`helm install` 這一版只掃三個固定位置：SwiftBar 預設目錄、SwiftBar 的舊位置，以及 Übersicht 的 widgets 目錄。把兩個 app 設定成其他掃描位置的使用者，那些檔案不在這份清單裡，因為讀取該偏好需要已刪掉的模組，所以清不掉。找不到這三個位置的檔案時一個字都不多說。
+
+判斷「這是不是 helm 裝的」用 `install.ts` 既有的 `helm-content:` 雜湊標記，而且雜湊必須相符。舊版 helm 裝的、沒有這個標記的檔案無法核對，會保留；同一個目錄裡別人放的東西也不動。
 
 `helm uninstall` 對應的兩段跟著走。
 

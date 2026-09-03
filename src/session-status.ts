@@ -27,8 +27,7 @@ export function statusOf(s: SessionState, nowMs: number): StatusKey {
   // 已載入的 LaunchAgent 有自己的環境；launchctl kickstart 重用的是 launchd
   // 的 GUI session 環境，不會讀你的 shell。要讓 helm serve 看到它，先執行
   // `launchctl setenv HELM_NO_DONE 1` 設定整個登入 session，再執行
-  // `launchctl kickstart -k gui/$(id -u)/com.helm.serve`；也可以把
-  // `EnvironmentVariables` 寫進 plist 後重新安裝。
+  // `launchctl kickstart -k gui/$(id -u)/com.helm.serve`。
   if (process.env['HELM_NO_DONE'] !== undefined) return 'idle'
   // 「沒看到它忙」不等於「看到它閒」。registry 讀不到、status 是模型不認得的
   // 值（Claude Code 已經有第三個值 shell）都落在這裡。

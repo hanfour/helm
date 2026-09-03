@@ -32,8 +32,7 @@ const THROTTLE_SECONDS = 300
  * `KeepAlive` 讓行程掛掉後自己起來：這個服務唯一的用途是隨時可以被手機問到，
  * 一個需要人回去開的常駐服務等於沒有。
  *
- * `--no-warnings` 與 wrapper 的理由相同，避免將來某個 Node 棄用訊息塞滿
- * 錯誤記錄檔。
+ * `--no-warnings` 讓 Node 的棄用警告不會反覆寫入常駐服務的錯誤記錄檔。
  */
 export function renderAgentPlist(o: PlistOptions): string {
   return `<?xml version="1.0" encoding="UTF-8"?>

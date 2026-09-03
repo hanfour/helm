@@ -458,8 +458,8 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
   removeLegacyBoards(paths, steps, warnings)
   for (const path of [
     wrapperPath(paths),
-    // Only written when somebody else's `helm` occupies ~/.local/bin, but it
-    // is helm's file either way and uninstall must not leave it behind.
+    // 舊版安裝可能留下這個輔助腳本。現在的安裝流程不再寫它，但解除安裝
+    // 仍要檢查並清理自己留下的檔案。
     join(paths.helmHome, 'run-helm.sh'),
   ]) {
     if (!isOurScript(path)) continue
@@ -529,7 +529,6 @@ function writeOurFile(path: string, body: string, mode: number): boolean {
   return true
 }
 
-/** Old widget files are still recognized so uninstall can clean them safely. */
 /** Says which of the three reasons applied, because they need different fixes. */
 function refusal(path: string): string {
   if (isSymlink(path)) return refusedSymlink(path)
@@ -554,6 +553,11 @@ function isSymlink(path: string): boolean {
   }
 }
 
+/**
+ * 只有完整的註解前綴才算 helm 寫的，例如 `# HELM_LIVE_MARKER` 或
+ * `// HELM_LIVE_MARKER`，不接受裸的 `HELM_LIVE_MARKER`。第三方檔案可能只是在
+ * 內容提到 helm，不能因為這個字串被 uninstall 刪掉。
+ */
 function isOurScript(path: string): boolean {
   if (isSymlink(path)) return false
   try {

@@ -150,6 +150,7 @@ test('install 清掉自己裝過的 SwiftBar plugin 與 Übersicht widget', () =
   assert.equal(existsSync(widget), false)
   assert.match(r.out, /helm\.5s\.sh/)
   assert.match(r.out, /helm\.jsx/)
+  assert.match(r.err, /自訂掃描位置.*舊版未標記檔案/)
 })
 
 test('install 不動沒有標記的檔案', () => {
