@@ -200,6 +200,9 @@ function remove(
   const byName = read.peers.filter((p) => p.name === key)
   const byAddress = read.peers.filter((p) => p.address === key)
   const matches = byName.length > 0 ? byName : byAddress
+  // 目前這個分支不可達：readPeers 先用 firstClash 保證名字與位址各自全域唯一，
+  // matches 又只會取名字或位址其中一邊。仍保留它是因為將來若改動 peers.ts
+  // 讓這個保證消失，拒絕比多刪一台便宜，使用者只需再跑一次 helm peer add。
   if (matches.length > 1) {
     const candidates = matches.map((p) => `${p.name}（${p.address}）`).join('、')
     writeErr(`「${key}」對到多台：${candidates}。\n`)

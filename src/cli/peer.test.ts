@@ -277,21 +277,6 @@ test('remove 遇到名字與位址交叉撞號時名字優先，只刪掉名字�
   assert.deepEqual(peersOf(r.home).peers, [{ name: 'nas', address: '100.64.0.5' }])
 })
 
-test('remove 找不到唯一目標時拒絕，並說明要先修正清單', async () => {
-  const r = await run(['remove', '重複'], {
-    peers: {
-      peers: [
-        { name: '重複', address: '100.64.0.1' },
-        { name: '重複', address: '100.64.0.2' },
-      ],
-    },
-  })
-  assert.equal(r.code, 1)
-  assert.match(r.err, /讀不動/)
-  assert.match(r.err, /兩台叫/)
-  assert.match(r.err, /修好/)
-})
-
 test('remove 一個不在清單裡的東西要說出來', async () => {
   const r = await run(['remove', '不存在'], {
     peers: { peers: [{ name: 'mac-mini', address: '100.64.0.1' }] },

@@ -107,6 +107,29 @@ test('沒有 tailnet 位址時移除既有 LaunchAgent，並在輸出裡說明',
   assert.match(r.err, /既有的 LaunchAgent/)
 })
 
+test('沒有 tailnet 位址且 job 已載入時先 bootout 再移除 LaunchAgent', () => {
+  const home = scaffoldHome([])
+  const plist = join(home, 'Library', 'LaunchAgents', 'com.helm.serve.plist')
+  mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true })
+  writeFileSync(plist, '舊的 plist', 'utf8')
+  let booted = 0
+  let plistWasPresent = false
+  const r = captureSync(home, () => runInstall([], {
+    ...FAKE,
+    hasTailnetAddress: false,
+    agentLoaded: () => true,
+    bootoutAgent: () => {
+      booted += 1
+      plistWasPresent = existsSync(plist)
+      return true
+    },
+  }))
+  assert.equal(r.code, 0)
+  assert.equal(booted, 1)
+  assert.equal(plistWasPresent, true, '應先停止 job 再刪 plist')
+  assert.equal(existsSync(plist), false)
+})
+
 test('uninstall 不刪機器清單', () => {
   // 它跟 projects.json 一樣是使用者的資料。服務收掉之後機器清單沒有理由
   // 跟著消失，而重新加回來要一台一台打字。

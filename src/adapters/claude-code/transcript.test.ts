@@ -1,7 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readTranscriptDigest, DEFAULT_LIMITS } from './transcript.ts'
 import { tempDir } from '../../temp-dir.ts'
@@ -179,10 +178,10 @@ test('DEFAULT_LIMITS 對應規格 §8 的 20 / 50 / 3', () => {
   assert.deepEqual(DEFAULT_LIMITS, { prompts: 20, files: 50, tools: 3 })
 })
 
-test('工具呼叫數增加十倍時解析時間維持近似線性', () => {
+test('工具呼叫數增加十倍時解析成長速度維持近似線性，不驗絕對速度', () => {
   // 用相差十倍的輸入比較成長速度，才能抓到二次方退化而不依賴機器當下的速度。
   // 每筆都帶同樣的大 payload，避免只量到小輸入的固定成本。
-  const big = 'x'.repeat(5000)
+  const big = 'x'.repeat(500)
   const recordsFor = (count: number) => Array.from({ length: count }, (_, i) => ({
     type: 'assistant',
     timestamp: '2026-08-11T00:00:00.000Z',
@@ -194,7 +193,7 @@ test('工具呼叫數增加十倍時解析時間維持近似線性', () => {
       }],
     },
   }))
-  const smallN = 200
+  const smallN = 2_000
   const largeN = smallN * 10
   const smallPath = jsonl(recordsFor(smallN))
   const largePath = jsonl(recordsFor(largeN))
@@ -207,17 +206,16 @@ test('工具呼叫數增加十倍時解析時間維持近似線性', () => {
   const large = timed(largePath)
 
   assert.equal(large.digest.recentTools.length, 3)
-  assert.equal(large.digest.recentTools[2]?.summary, '/f1999.ts')
+  assert.equal(large.digest.recentTools[2]?.summary, '/f19999.ts')
   const linearScale = largeN / smallN
-  const headroom = 4
-  const constantMs = 500
-  const limit = small.elapsed * linearScale * headroom + constantMs
+  const headroom = 1.5
+  const limit = small.elapsed * linearScale * headroom
   assert.ok(
     large.elapsed <= limit,
-    '解析成長速度超出線性預期：N ' + smallN + ' 花 ' + small.elapsed.toFixed(0)
+    '解析成長速度超出線性預期，不是絕對速度門檻：N ' + smallN + ' 花 ' + small.elapsed.toFixed(0)
       + 'ms，N ' + largeN + ' 花 ' + large.elapsed.toFixed(0) + 'ms；'
-      + '允許線性倍率 ' + (linearScale * headroom).toFixed(0) + ' 加 ' + constantMs
-      + 'ms 常數項。這條測的是成長速度，不是絕對速度。',
+      + '允許以小輸入實測值推導的 ' + (linearScale * headroom).toFixed(0)
+      + ' 倍門檻。',
   )
 })
 
