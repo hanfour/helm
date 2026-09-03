@@ -8,12 +8,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePaths } from '../paths.ts'
 import {
-  APP_PROCESS_PATTERNS, peerChecks, runChecks, serveChecks, sweepStaleLive, type Check,
+  peerChecks, runChecks, serveChecks, sweepStaleLive, type Check,
 } from './health.ts'
 import type { CheckDeps } from './health.ts'
 import type { Board } from '../board.ts'
 import type { SessionState } from '../types.ts'
-import { fakePrefs, NO_PREFS } from './test-prefs.ts'
 import { installHook } from './install.ts'
 import { tempDir } from '../temp-dir.ts'
 import { addHelmCodexHooks } from './codex-hooks.ts'
@@ -73,22 +72,10 @@ const SCRATCH_HOME = tmpdir()
 const INSTALL_DEPS = {
   now: () => 1786000000000,
   repoRoot: fileURLToPath(new URL('../..', import.meta.url)),
-  swiftbar: NO_PREFS,
-  ubersicht: NO_PREFS,
-  swiftbarInstalled: true,
-  ubersichtInstalled: true,
 }
 
 const checksOf = (home: string, b = board(), extra: CheckDeps = {}) =>
   runChecks(resolvePaths({ home }), b, {
-    swiftbar: NO_PREFS,
-    ubersicht: NO_PREFS,
-    swiftbarInstalled: true,
-    ubersichtInstalled: true,
-    // 跟 *Installed 同一個理由：不注入的話，測試會隨這台機器此刻有沒有開
-    // 那兩個 app 而時綠時紅。個別測試仍可用 extra 覆寫。
-    swiftbarRunning: true,
-    ubersichtRunning: true,
     // 同樣的理由用在 serve 那四項：不注入的話，每條既有測試都會真的去問
     // 這台機器的 launchctl，以及這台機器真的網路介面。
     serveRecord: null,
@@ -331,51 +318,6 @@ test('hook 錯誤紀錄的說明要講出檔案在哪、以及可以清掉', () 
   assert.match(c?.detail ?? '', /清/)
 })
 
-test('SwiftBar plugin 沒有執行權限時檢查不通過 —— SwiftBar 不會跑它', () => {
-  const h = home()
-  const dir = join(h, 'SwiftBar')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.5s.sh'), '#!/bin/sh\n# HELM_LIVE_MARKER\n')
-  chmodSync(join(dir, 'helm.5s.sh'), 0o644)
-  const c = find(checksOf(h, board()), 'SwiftBar')
-  assert.equal(c?.ok, false)
-  assert.match(c?.detail ?? '', /執行權限/)
-})
-
-test('SwiftBar 沒裝時檢查不通過，並給出安裝指令', () => {
-  const c = find(checksOf(home(), board(), { swiftbarInstalled: false }), 'SwiftBar')
-  assert.equal(c?.ok, false)
-  assert.match(c?.detail ?? '', /brew install --cask swiftbar/)
-})
-
-test('Übersicht 沒裝時檢查不通過，並給出安裝指令', () => {
-  const c = find(checksOf(home(), board(), { ubersichtInstalled: false }), 'Übersicht')
-  assert.equal(c?.ok, false)
-  assert.match(c?.detail ?? '', /brew install --cask ubersicht/)
-})
-
-test('widget 不在 Übersicht 掃描的資料夾裡時檢查不通過，並說出它掃的是哪一個', () => {
-  // The exact dead end helm keeps producing: file written, checks green,
-  // and nothing on screen because the app is looking somewhere else.
-  const h = home()
-  const elsewhere = join(h, 'somewhere-else')
-  const c = find(
-    checksOf(h, board(), { ubersicht: fakePrefs({ widgetDir: elsewhere }) }),
-    'Übersicht',
-  )
-  assert.equal(c?.ok, false)
-  assert.ok(c?.detail.includes(elsewhere), c?.detail)
-})
-
-test('widget 在正確的資料夾裡時檢查通過', () => {
-  const h = home()
-  const dir = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.jsx'), '// HELM_LIVE_MARKER\n')
-  const c = find(checksOf(h, board()), 'Übersicht')
-  assert.equal(c?.ok, true, c?.detail)
-})
-
 test('已經不存在的檔案不計入「順手清掉 N 個」', () => {
   // rmSync 帶 force 對不存在的檔案也不報錯，用呼叫次數當計數會灌水。
   const h = home()
@@ -407,10 +349,9 @@ test('hook 釘住的 node 不見時檢查不通過 —— 那是版本管理器�
   assert.match(c?.detail ?? '', /hook|PreToolUse/)
 })
 
-test('wrapper 被刪掉時檢查不通過 —— SwiftBar plugin 靠它才跑得起來', () => {
-  // Tidying ~/.local/bin is ordinary. The plugin then exits 126 on every
-  // refresh while the SwiftBar check stays green, because it only ever
-  // verified that the plugin file itself exists and is executable.
+test('wrapper 被刪掉時執行路徑檢查不通過', () => {
+  // Tidying ~/.local/bin is ordinary. The generated hook then cannot start
+  // while a check that only looked at the hook file would stay green.
   const h = installed()
   rmSync(join(h, '.local', 'bin', 'helm'), { force: true })
   const c = find(checksOf(h), '執行路徑')
@@ -543,29 +484,6 @@ test('目錄少了執行權限時算不可寫 —— 建檔需要 w 加 x', () =
   }
 })
 
-test('widget 被別人的檔案佔住時 doctor 也要說不通過 —— 不能跟 install 講相反的話', () => {
-  // install refuses to overwrite and warns; doctor only checked that a file
-  // called helm.jsx exists, so it reported ✓ for the same state.
-  const h = home()
-  const dir = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.jsx'), 'export const command = "somebody else"\n')
-  const c = find(checksOf(h), 'Übersicht')
-  assert.equal(c?.ok, false, c?.detail)
-  assert.match(c?.detail ?? '', /不是 helm/)
-})
-
-test('SwiftBar plugin 被別人的檔案佔住時同理', () => {
-  const h = home()
-  const dir = join(h, 'SwiftBar')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.5s.sh'), '#!/bin/sh\necho somebody else\n')
-  chmodSync(join(dir, 'helm.5s.sh'), 0o755)
-  const c = find(checksOf(h), 'SwiftBar')
-  assert.equal(c?.ok, false, c?.detail)
-  assert.match(c?.detail ?? '', /不是 helm/)
-})
-
 test('Codex 的資料來源也要檢查 —— 讀不到時不能說「皆可讀取」', () => {
   // P4 加了第二個主要資料來源，卻沒加進這個檢查的陣列。
   // dataSources 的 docstring 正是為這件事寫的：最大的失敗對同名的檢查
@@ -590,61 +508,6 @@ test('解析失敗的來源要說對 —— Codex 的錯不能算在 ~/.claude �
   const c = find(checksOf(home(), board([], { invalid: 1 })), '解析')
   assert.equal(c?.ok, false)
   assert.match(c?.detail ?? '', /codex|來源/i, c?.detail)
-})
-
-test('SwiftBar 沒在跑時檢查不通過 —— 檔案齊全但選單列是空的', () => {
-  // swiftbar() 的註解說它要防的是「plugin installed, executable, and the menu
-  // bar still empty」。app 沒在跑會造成一模一樣的結果，而 doctor 全綠。
-  const h = home()
-  const dir = join(h, 'SwiftBar')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.5s.sh'), `#!/bin/sh\n# HELM_LIVE_MARKER\n`, { mode: 0o755 })
-  const c = find(checksOf(h, board(), { swiftbarRunning: false }), 'SwiftBar')
-  assert.equal(c?.ok, false, JSON.stringify(c))
-  assert.match(c?.detail ?? '', /沒在跑|未啟動/, c?.detail)
-})
-
-test('Übersicht 沒在跑時同理', () => {
-  const h = home()
-  const dir = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.jsx'), `// HELM_LIVE_MARKER\n`)
-  const c = find(checksOf(h, board(), { ubersichtRunning: false }), 'Übersicht')
-  assert.equal(c?.ok, false, JSON.stringify(c))
-  assert.match(c?.detail ?? '', /沒在跑|未啟動/, c?.detail)
-})
-
-test('在跑的時候不因此扣分', () => {
-  const h = home()
-  const dir = join(h, 'SwiftBar')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.5s.sh'), `#!/bin/sh\n# HELM_LIVE_MARKER\n`, { mode: 0o755 })
-  const c = find(checksOf(h, board(), { swiftbarRunning: true }), 'SwiftBar')
-  assert.equal(c?.ok, true, JSON.stringify(c))
-})
-
-test('沒裝的時候講的是沒裝，不是沒在跑', () => {
-  // 一個沒裝的 app 當然沒在跑。先講「沒在跑、去啟動它」會把人送錯方向。
-  const c = find(checksOf(home(), board(), {
-    swiftbarInstalled: false, swiftbarRunning: false,
-  }), 'SwiftBar')
-  assert.equal(c?.ok, false)
-  assert.match(c?.detail ?? '', /未安裝/, c?.detail)
-  assert.doesNotMatch(c?.detail ?? '', /沒在跑/, c?.detail)
-})
-
-test('丟給 pgrep 的樣式必須是純 ASCII —— 行程名是 NFD，字面值是 NFC', () => {
-  // 實測 2026-08-13：Übersicht 正在跑（pid 69123），而 `pgrep -x Übersicht`
-  // 找不到它。行程名從檔案系統來是 NFD（55 cc 88 = U + U+0308），JS 字面值
-  // 是 NFC（c3 9c = U+00DC），兩者永遠比不相等。所以樣式裡不能有非 ASCII。
-  //
-  // 這條測試存在是因為 runChecks 在測試裡注入 *Running，預設路徑一次都不會
-  // 跑到 —— 有人把 'bersicht' 改回 'Übersicht'，其他測試全都不會紅。
-  for (const [app, pattern] of Object.entries(APP_PROCESS_PATTERNS)) {
-    assert.match(pattern, /^[\x20-\x7e]+$/, `${app} 的樣式含非 ASCII：${JSON.stringify(pattern)}`)
-    assert.equal(pattern, pattern.normalize('NFD'), `${app} 的樣式在 NFD 下會變形`)
-    assert.match(pattern, /\.app\/Contents\/MacOS$/, `${app} 要比對執行檔路徑而非行程名`)
-  }
 })
 
 const SERVE_DEPS_OK = {

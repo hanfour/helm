@@ -9,25 +9,9 @@ import { addHelmCodexHooks, hasHelmCodexHook, removeHelmCodexHooks } from './cod
 import { addHelmHook, hasHelmHook, removeHelmHook } from './settings.ts'
 import { buildHookCommand, HOOK_MARKER, shellQuote } from './snippet.ts'
 import {
-  adoptPluginDir, defaultPluginDir, defaultSwiftBarDeps, PLUGIN_NAME, releasePluginDir,
-  resolvePluginDir, type SwiftBarDeps,
-} from './swiftbar.ts'
-import {
-  adoptWidgetDir, defaultUbersichtDeps, defaultWidgetDir, releaseWidgetDir, resolveWidgetDir,
-  type UbersichtDeps,
-} from './ubersicht.ts'
-import type { ScannedDir } from './scan-dir.ts'
-import { appInstalled } from './app-present.ts'
-import { buildWidget, WIDGET_MARKER, WIDGET_NAME } from './widget.ts'
-import {
   AGENT_LABEL, agentLoaded, agentPlistPath, bootoutAgent, renderAgentPlist,
 } from '../serve/agent.ts'
 import { hasTailnetAddress } from '../serve/bind.ts'
-
-const SWIFTBAR_APP = '/Applications/SwiftBar.app'
-const UBERSICHT_APP = '/Applications/Übersicht.app'
-const SWIFTBAR_BUNDLE = 'com.ameba.SwiftBar'
-const UBERSICHT_BUNDLE = 'tracesOf.Uebersicht'
 
 /**
  * Written into every script helm generates, so uninstall can tell its own
@@ -37,17 +21,21 @@ const UBERSICHT_BUNDLE = 'tracesOf.Uebersicht'
  */
 const SCRIPT_MARKER = `# ${HOOK_MARKER}`
 
-/** The same marker as a JS comment: an Übersicht widget is an ES module. */
-const WIDGET_COMMENT = `// ${WIDGET_MARKER}`
+/** The same marker as a JS comment: an old widget was an ES module. */
+const WIDGET_COMMENT = `// ${HOOK_MARKER}`
+
+const PLUGIN_NAME = 'helm.5s.sh'
+const defaultPluginDir = (paths: HelmPaths): string => join(paths.home, 'SwiftBar')
+const WIDGET_NAME = 'helm.jsx'
+const defaultWidgetDir = (paths: HelmPaths): string =>
+  join(paths.home, 'Library', 'Application Support', 'Übersicht', 'widgets')
 
 /**
  * Stamped into every generated file so helm can tell "I wrote this and it is
  * untouched" from "I wrote this and the user has since edited it".
  *
- * The marker alone cannot: it sits on line one, nobody deletes it, and the
- * widget's own header invites the user to edit the file. So every edit was
- * being overwritten on the next install — silently, and reported as a
- * successful install.
+ * The marker alone cannot: it sits on line one and nobody deletes it. The file
+ * may still have been edited, so every edit must be checked before replacement.
  */
 const HASH_LABEL = 'helm-content'
 
@@ -83,13 +71,7 @@ export interface InstallDeps {
   repoRoot: string
   /** Absolute interpreter path; see `nodeInvocation`. */
   nodeBin?: string
-  /** Injected so the SwiftBar branches are testable on any machine. */
-  swiftbarInstalled?: boolean
-  swiftbar?: SwiftBarDeps
-  /** Likewise for the desktop widget. */
-  ubersichtInstalled?: boolean
-  ubersicht?: UbersichtDeps
-  /** 與兩個 GUI app 同一個理由：探測真實機器會讓測試隨機器狀態時綠時紅。 */
+  /** 探測真實機器會讓測試隨機器狀態時綠時紅。 */
   codexInstalled?: boolean
   /**
    * 手機看板那一項，理由與上面兩個 `*Installed` 完全相同：不注入的話，
@@ -194,10 +176,6 @@ function apply(
   const entryRaw = join(deps.repoRoot, 'src/cli/main.ts')
   const entry = shellQuote(entryRaw)
   const wrapper = wrapperPath(paths)
-  // `--no-warnings` is not only about speed here. Übersicht turns any byte on
-  // stderr into an HTTP 500 and draws the result as an error, even when the
-  // JSON on stdout is complete — so one future Node deprecation notice would
-  // replace the whole desktop board with a message about a deprecation.
   const wrapperOk = writeOurScript(
     wrapper, `#!/bin/sh\n${nodeInvocation(nodeBin)}\nexec "$NODE" --no-warnings ${entry} "$@"\n`,
   )
@@ -205,15 +183,7 @@ function apply(
   else if (isSymlink(wrapper)) warnings.push(refusedSymlink(wrapper))
   else warnings.push(`${wrapper} 已經存在且不是 helm 寫的（Kubernetes 的 helm 也叫這個名字），未覆寫。想用 helm 指令請自行改名或換一個位置。`)
 
-  const invocation = { wrapper, wrapperOk, entryRaw, nodeBin }
-  // Each integration is isolated. They are independent features, and a
-  // read-only SwiftBar folder used to abort `apply()` outright — the desktop
-  // widget was never installed, and even the PATH warning went unprinted.
-  isolate('SwiftBar', () => installPlugin(paths, deps, invocation, steps, warnings), warnings)
-  isolate('Übersicht', () => installWidget(paths, deps, invocation, steps, warnings), warnings)
-
-  // 與兩個 GUI app 一樣獨立處理：~/.codex 不可寫時，不能連帶讓前面已經
-  // 完成的步驟變成沒回報。
+  // ~/.codex 不可寫時，不能連帶讓前面已經完成的步驟變成沒回報。
   isolate('Codex hook', () => {
     if (!(deps.codexInstalled ?? existsSync(paths.codexHome))) {
       warnings.push('沒有偵測到 Codex（找不到 ~/.codex），Codex 的 hook 沒有安裝。裝了 Codex 之後重跑 helm install 即可。')
@@ -274,116 +244,6 @@ function isolate(label: string, run: () => void, warnings: string[]): void {
       `${label} 這部分失敗了：${err instanceof Error ? err.message : String(err)}。`
       + '其餘部分照常安裝完成。',
     )
-  }
-}
-
-interface Invocation {
-  wrapper: string
-  wrapperOk: boolean
-  /** Unquoted. The widget quotes every argument itself. */
-  entryRaw: string
-  nodeBin: string
-}
-
-/**
- * The desktop half of the board, for people who never find a menu bar item
- * among twenty others. Übersicht draws a shell command's output straight onto
- * the wallpaper, which is exactly the shape helm already produces.
- */
-function installPlugin(
-  paths: HelmPaths,
-  deps: InstallDeps,
-  invocation: Invocation,
-  steps: string[],
-  warnings: string[],
-): void {
-  if (!(deps.swiftbarInstalled ?? appInstalled(SWIFTBAR_APP, SWIFTBAR_BUNDLE))) {
-    warnings.push('找不到 SwiftBar，選單列看板尚未啟用。安裝方式：brew install --cask swiftbar，裝好後重跑 helm install。')
-    return
-  }
-  const swiftbar = deps.swiftbar ?? defaultSwiftBarDeps()
-  // Install into the folder SwiftBar actually scans. Putting the plugin
-  // anywhere else is the silent dead end this whole path guards against:
-  // every file in place, every check green, and an empty menu bar.
-  const scan = resolvePluginDir(paths, swiftbar)
-  if (!usable(scan, warnings)) return
-  const plugin = join(scan.dir, PLUGIN_NAME)
-  // Absolute path: SwiftBar runs plugins with a minimal PATH that will not
-  // contain ~/.local/bin. Falls back to the entry point directly when the
-  // wrapper is somebody else's file.
-  const body = invocation.wrapperOk
-    ? `#!/bin/sh\nexec ${shellQuote(invocation.wrapper)} menu\n`
-    : `#!/bin/sh\n${nodeInvocation(invocation.nodeBin)}\nexec "$NODE" ${shellQuote(invocation.entryRaw)} menu\n`
-  if (writeOurScript(plugin, body)) {
-    steps.push(`已安裝 SwiftBar plugin：${plugin}`)
-  } else {
-    warnings.push(refusal(plugin))
-  }
-  // Writing this before SwiftBar's first launch skips its folder picker —
-  // a manual, GUI-only step helm cannot perform, and one that hides the
-  // failure completely when it is left undone.
-  if (scan.adoptable) {
-    adoptPluginDir(scan.dir, swiftbar)
-    steps.push(`已把 SwiftBar 的 plugin 資料夾設為 ${scan.dir}`)
-  }
-}
-
-/** Narrows to a writable folder, pushing the resolution's warning if not. */
-function usable(scan: ScannedDir, warnings: string[]): scan is ScannedDir & { dir: string } {
-  if (scan.warning !== null) warnings.push(scan.warning)
-  return scan.dir !== null
-}
-
-function installWidget(
-  paths: HelmPaths,
-  deps: InstallDeps,
-  invocation: Invocation,
-  steps: string[],
-  warnings: string[],
-): void {
-  if (!(deps.ubersichtInstalled ?? appInstalled(UBERSICHT_APP, UBERSICHT_BUNDLE))) {
-    warnings.push('找不到 Übersicht，桌面看板尚未啟用。安裝方式：brew install --cask ubersicht，裝好後重跑 helm install。')
-    return
-  }
-  const ubersicht = deps.ubersicht ?? defaultUbersichtDeps()
-  const scan = resolveWidgetDir(paths, ubersicht)
-  if (!usable(scan, warnings)) return
-  const widget = join(scan.dir, WIDGET_NAME)
-  // Same fallback as the SwiftBar plugin: when ~/.local/bin/helm belongs to
-  // somebody else, call the entry point directly rather than draw nothing.
-  // The wrapper carries the `[ -x "$NODE" ] || NODE=node` fallback, so going
-  // through it is also the way the widget survives a Node upgrade. Without a
-  // wrapper there is nowhere to put a fallback in a single argv, so helm
-  // writes a tiny shim of its own next to the widget rather than pinning an
-  // absolute path with no way out.
-  const shim = join(paths.helmHome, 'run-helm.sh')
-  const argv = invocation.wrapperOk
-    ? [invocation.wrapper, 'status', '--json']
-    : writeOurScript(
-      shim,
-      `#!/bin/sh\n${nodeInvocation(invocation.nodeBin)}\n`
-      + `exec "$NODE" --no-warnings ${shellQuote(invocation.entryRaw)} "$@"\n`,
-    )
-      ? [shim, 'status', '--json']
-      : [invocation.nodeBin, invocation.entryRaw, 'status', '--json']
-  // 0644, not 0755: a widget is a module Übersicht imports, not a program it
-  // runs, and an executable bit here would only be noise.
-  if (writeOurFile(widget, stamped(buildWidget(argv), '//'), 0o644)) {
-    steps.push(`已安裝桌面 widget：${widget}`)
-  } else {
-    warnings.push(refusal(widget))
-  }
-  warnings.push(
-    '桌面 widget 要能用滑鼠拖曳，需要在 Übersicht 偏好裡開啟 Enable interaction。'
-    + '開了之後 widget 那塊區域會擋住底下桌面圖示的點擊 —— 這是它的代價，由你決定。',
-  )
-  if (scan.adoptable) {
-    adoptWidgetDir(scan.dir, ubersicht)
-    steps.push(`已把 Übersicht 的 widget 資料夾設為 ${scan.dir}`)
-    // Übersicht fixes the folder as an argv at launch, so a running instance
-    // is still scanning the old one. helm warns about the hook needing a new
-    // session; this deserves the same.
-    warnings.push('Übersicht 啟動時就把 widget 資料夾固定住了，請重新啟動它才會看到桌面看板。')
   }
 }
 
@@ -518,11 +378,6 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
     }
   }
 
-  const swiftbar = deps.swiftbar ?? defaultSwiftBarDeps()
-  const ubersicht = deps.ubersicht ?? defaultUbersichtDeps()
-  const pluginDir = resolvePluginDir(paths, swiftbar)
-  const widgetDir = resolveWidgetDir(paths, ubersicht)
-
   // plist 與 serve.json 都是 helm 自己的檔案，不走 isOurScript 那條路徑
   // （那是給帶內容雜湊的腳本用的）。serve.json 描述的是一個正在跑的服務，
   // 服務收掉之後留著它，doctor 會拿它去比對一個不存在的東西。
@@ -533,16 +388,15 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
     steps.push(`已移除 ${path}`)
   }
 
-  // Uninstall must reach every folder helm might have written into, so an
-  // unreadable preference falls back to the default here rather than giving
-  // up — leaving a live plugin behind is the one thing it must never do.
+  // Uninstall must reach every default folder helm might have written into,
+  // including the old SwiftBar location.
   for (const path of [
     wrapperPath(paths),
-    join(pluginDir.dir ?? defaultPluginDir(paths), PLUGIN_NAME),
+    join(defaultPluginDir(paths), PLUGIN_NAME),
     // The pre-rename default, so an install from before this moved still
     // gets cleaned up rather than left running.
     join(paths.home, 'Library', 'Application Support', 'SwiftBar', PLUGIN_NAME),
-    join(widgetDir.dir ?? defaultWidgetDir(paths), WIDGET_NAME),
+    join(defaultWidgetDir(paths), WIDGET_NAME),
     // Only written when somebody else's `helm` occupies ~/.local/bin, but it
     // is helm's file either way and uninstall must not leave it behind.
     join(paths.helmHome, 'run-helm.sh'),
@@ -556,18 +410,6 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
     }
     rmSync(path, { force: true })
     steps.push(`已移除 ${path}`)
-  }
-
-  // `adoptable` means the app has no setting at all, so there is nothing to
-  // hand back. A setting whose value is helm's own default is one helm wrote;
-  // anything else was the user's choice and stays exactly as it is.
-  if (!pluginDir.adoptable && pluginDir.dir === defaultPluginDir(paths)) {
-    releasePluginDir(swiftbar)
-    steps.push('已還原 SwiftBar 的 plugin 資料夾設定（那是 helm 安裝時設的）')
-  }
-  if (!widgetDir.adoptable && widgetDir.dir === defaultWidgetDir(paths)) {
-    releaseWidgetDir(ubersicht)
-    steps.push('已還原 Übersicht 的 widget 資料夾設定（那是 helm 安裝時設的）')
   }
 
   // live/ and cache.json stay. They are the user's own history, and deleting
@@ -593,11 +435,10 @@ function onPath(dir: string): boolean {
 /**
  * Pins the interpreter by absolute path, with PATH as a fallback.
  *
- * SwiftBar, and anything else launched from Finder or a login item, inherits
- * launchd's bare PATH — `/usr/bin:/bin:/usr/sbin:/sbin`. Every Node version
- * manager (volta, nvm, fnm) installs its shim under the home directory, so a
- * bare `node` is simply not found there and the menu bar goes blank after the
- * next reboot with nothing to explain why.
+ * A generated wrapper may run with launchd's bare PATH
+ * (`/usr/bin:/bin:/usr/sbin:/sbin`). Every Node version manager (volta, nvm,
+ * fnm) installs its shim under the home directory, so a bare `node` is simply
+ * not found there after the next reboot.
  *
  * The fallback matters too: an absolute path breaks when the version manager
  * upgrades Node and removes the old image. `helm doctor` checks the pinned
@@ -627,13 +468,7 @@ function writeOurFile(path: string, body: string, mode: number): boolean {
   return true
 }
 
-/**
- * Both marker forms are accepted, because helm writes two kinds of file: shell
- * scripts, where the marker is a `#` comment, and an Übersicht widget, which is
- * an ES module where `#` is a syntax error. Requiring the comment prefix — not
- * just the bare word — is what keeps a third-party file that merely mentions
- * helm from being deleted by uninstall.
- */
+/** Old widget files are still recognized so uninstall can clean them safely. */
 /** Says which of the three reasons applied, because they need different fixes. */
 function refusal(path: string): string {
   if (isSymlink(path)) return refusedSymlink(path)

@@ -195,7 +195,7 @@ grep -rn "from '.*test-prefs.ts'" src/
 
 - [ ] **Step 5: 從 status.ts 的 currentPrefs 拿掉兩個欄位**
 
-**`currentPrefs()` 這個函式要留著。** 它回九個欄位，`swiftbar` 與 `ubersicht` 只是其中兩個；其餘七個是 serve 的五個依賴（`serveRecord`、`serveAgentLoaded`、`serveProbe`、`serveBind`、`hasTailnetAddress`）與 codex 的三個（`codexInstalled`、`codexHooks`、`codexMarkerSeen`）。那個函式是整個專案「測試不碰真實機器狀態」的唯一攔截點，它的註解記著兩次真實發生過的污染事件。
+**`currentPrefs()` 這個函式要留著。** 它回十個欄位，`swiftbar` 與 `ubersicht` 只是其中兩個，拿掉之後剩八個；那八個是 serve 的五個依賴（`serveRecord`、`serveAgentLoaded`、`serveProbe`、`serveBind`、`hasTailnetAddress`）與 codex 的三個（`codexInstalled`、`codexHooks`、`codexMarkerSeen`）。那個函式是整個專案「測試不碰真實機器狀態」的唯一攔截點，它的註解記著兩次真實發生過的污染事件。
 
 在 `src/cli/status.ts` 裡只拿掉：
 

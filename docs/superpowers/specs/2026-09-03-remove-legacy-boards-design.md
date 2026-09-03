@@ -61,7 +61,7 @@ helm 有四個呈現面：SwiftBar 選單列、Übersicht 桌面 widget、`helm 
 |---|---|
 | `src/hook/health.ts` | 拿掉 swiftbar 與 ubersicht 兩項檢查、`CheckDeps` 裡對應的六個欄位、以及「執行路徑」那一項裡的 plugin 與 widget 兩條（hook 與 wrapper 留著） |
 | `src/hook/install.ts` | 拿掉裝 plugin 與裝 widget 的兩段，改成 §6 的移除 |
-| `src/cli/status.ts` | `currentPrefs()` **留著**，只拿掉 `swiftbar` 與 `ubersicht` 兩個欄位、`sandboxed` 常數與 `PrefsIO` 的 import。**規格初稿寫「整包刪掉」是錯的**：它還回 serve 的五個依賴與 codex 的三個，是整個專案「測試不碰真實機器狀態」的唯一攔截點，註解裡記著兩次污染事件 |
+| `src/cli/status.ts` | `currentPrefs()` **留著**，只拿掉 `swiftbar` 與 `ubersicht` 兩個欄位、`sandboxed` 常數與 `PrefsIO` 的 import。**規格初稿寫「整包刪掉」是錯的**：它總共回十個欄位，另外八個是 serve 的五個依賴與 codex 的三個，是整個專案「測試不碰真實機器狀態」的唯一攔截點，註解裡記著兩次污染事件 |
 | `src/cli/doctor.ts`、`src/cli/install.ts` | **不用改**。兩者都只是展開 `currentPrefs()` 的整包，而那個函式留著 |
 | `src/cli/main.ts` | 拿掉 `case 'menu'` 與 USAGE 裡那一行 |
 | `src/faces.test.ts` | 見 §7 |

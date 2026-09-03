@@ -12,23 +12,12 @@ import { resolvePaths } from '../paths.ts'
 import { installHook, uninstallHook } from './install.ts'
 import { hasHelmHook } from './settings.ts'
 import { hasHelmCodexHook } from './codex-hooks.ts'
-import { fakePrefs, NO_PREFS } from './test-prefs.ts'
 import { tempDir } from '../temp-dir.ts'
-
-
-// Stateless by default: a shared mutable store would let the first test that
-// installs leak its PluginDirectory into every test after it.
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
-
 
 const DEPS = {
   now: () => 1786000000000,
   repoRoot: '/repo',
-  // Both, always. Leaving either out sends that path to the real `defaults`
-  // database, which is how a test once overwrote the working SwiftBar plugin
-  // in ~/SwiftBar with one pointing at its own fixture.
-  swiftbar: NO_PREFS,
-  ubersicht: NO_PREFS,
   // serve 那三項的理由完全相同。不注入的話，install 寫不寫 plist 取決於跑測試
   // 的機器此刻有沒有 tailnet 位址，而 uninstall 會去問真的 launchd，最壞的情況
   // 是把使用者此刻正在用的 com.helm.serve 停掉。
@@ -117,49 +106,6 @@ test('hooks 是看不懂的形狀時同樣拒絕，並明講原因', () => {
   assert.deepEqual(readSettings(h), { hooks: 'not an object' })
 })
 
-test('SwiftBar 未安裝時給出提示但不擋安裝', () => {
-  const h = home({})
-  const report = installHook(resolvePaths({ home: h }), { ...DEPS, swiftbarInstalled: false })
-  assert.ok(report.warnings.some((w) => w.includes('SwiftBar')))
-  assert.equal(hasHelmHook(readSettings(h)), true)
-})
-
-test('SwiftBar 有裝時一併安裝可執行的 plugin', () => {
-  const h = home({})
-  installHook(resolvePaths({ home: h }), { ...DEPS, swiftbarInstalled: true })
-  const plugin = join(h, 'SwiftBar', 'helm.5s.sh')
-  assert.match(readFileSync(plugin, 'utf8'), /helm' menu/)
-  assert.ok((statSync(plugin).mode & 0o111) !== 0)
-})
-
-test('SwiftBar plugin 走 wrapper 的絕對路徑 —— 它的 PATH 很精簡', () => {
-  const h = home({})
-  installHook(resolvePaths({ home: h }), { ...DEPS, swiftbarInstalled: true })
-  const plugin = join(h, 'SwiftBar', 'helm.5s.sh')
-  assert.ok(readFileSync(plugin, 'utf8').includes(join(h, '.local', 'bin', 'helm')))
-})
-
-test('沒設定過時把 SwiftBar 指向我們的資料夾 —— 跳過那個只能手動點的對話框', () => {
-  const h = home({})
-  const sb = fakePrefs()
-  const report = installHook(resolvePaths({ home: h }), {
-    ...DEPS, swiftbarInstalled: true, swiftbar: sb,
-  })
-  assert.equal(sb.store['PluginDirectory'], join(h, 'SwiftBar'))
-  assert.ok(report.steps.some((s) => s.includes('plugin 資料夾')))
-})
-
-test('SwiftBar 已經指向別的資料夾時，plugin 就裝進去那裡', () => {
-  // 那是使用者自己選的，helm 沒有立場把它改掉；裝錯地方則是靜默失效。
-  const h = home({})
-  const sb = fakePrefs({ PluginDirectory: join(h, 'my-plugins') })
-  installHook(resolvePaths({ home: h }), {
-    ...DEPS, swiftbarInstalled: true, swiftbar: sb,
-  })
-  assert.ok(existsSync(join(h, 'my-plugins', 'helm.5s.sh')))
-  assert.equal(sb.store['PluginDirectory'], join(h, 'my-plugins'), '不該被覆寫')
-})
-
 test('解除安裝把 settings.json 還原成安裝前的樣子', () => {
   const original = { theme: 'dark', permissions: { allow: ['Bash(npm test)'] } }
   const h = home(original)
@@ -180,13 +126,12 @@ test('解除安裝不動別人的 hook', () => {
   assert.deepEqual(readSettings(h), original)
 })
 
-test('解除安裝會移除 wrapper 與 SwiftBar plugin', () => {
+test('解除安裝會移除 wrapper', () => {
   const h = home({})
   const paths = resolvePaths({ home: h })
-  installHook(paths, { ...DEPS, swiftbarInstalled: true })
+  installHook(paths, DEPS)
   uninstallHook(paths, DEPS)
   assert.equal(existsSync(join(h, '.local', 'bin', 'helm')), false)
-  assert.equal(existsSync(join(h, 'SwiftBar', 'helm.5s.sh')), false)
 })
 
 test('解除安裝保留 live 檔與快取 —— 那是使用者的資料，不是我們的殘骸', () => {
@@ -255,17 +200,6 @@ test('別人的 helm 存在時仍完成 hook 安裝，不是整個放棄', () =>
   assert.equal(hasHelmHook(readSettings(h)), true)
 })
 
-test('別人的 helm 存在時，SwiftBar plugin 改為直接呼叫 node，不依賴 wrapper', () => {
-  const h = home({})
-  const wrapper = join(h, '.local', 'bin', 'helm')
-  mkdirSync(dirname(wrapper), { recursive: true })
-  writeFileSync(wrapper, '#!/bin/sh\necho other\n')
-  installHook(resolvePaths({ home: h }), { ...DEPS, swiftbarInstalled: true })
-  const plugin = readFileSync(join(h, 'SwiftBar', 'helm.5s.sh'), 'utf8')
-  assert.ok(!plugin.includes(wrapper), '不該指向別人的 helm')
-  assert.match(plugin, /main\.ts' menu/)
-})
-
 test('uninstall 只刪自己寫的 wrapper', () => {
   const h = home({})
   const wrapper = join(h, '.local', 'bin', 'helm')
@@ -286,15 +220,6 @@ test('uninstall 刪得掉自己寫的 wrapper', () => {
   assert.equal(existsSync(wrapper), true)
   uninstallHook(paths, DEPS)
   assert.equal(existsSync(wrapper), false)
-})
-
-test('uninstall 不刪別人的 SwiftBar plugin', () => {
-  const h = home({})
-  const plugin = join(h, 'SwiftBar', 'helm.5s.sh')
-  mkdirSync(dirname(plugin), { recursive: true })
-  writeFileSync(plugin, '#!/bin/sh\necho someone elses\n')
-  uninstallHook(resolvePaths({ home: h }), DEPS)
-  assert.match(readFileSync(plugin, 'utf8'), /someone elses/)
 })
 
 test('頂層不是物件的 settings.json 被拒絕，不是被取代', () => {
@@ -376,8 +301,8 @@ test('uninstall 前也會備份 —— 那才是真正在刪東西的那一邊',
 })
 
 test('wrapper 用絕對路徑的 node，不依賴 PATH', () => {
-  // SwiftBar 等由 Finder／登入項目啟動的 app 拿到的是 launchd 的精簡 PATH，
-  // 而所有 Node 版本管理器的 shim 都在家目錄底下 —— 重開機後就找不到。
+  // Finder 或登入項目啟動的程式拿到的是 launchd 的精簡 PATH，
+  // 而所有 Node 版本管理器的 shim 都在家目錄底下，重開機後就找不到。
   const h = home({})
   installHook(resolvePaths({ home: h }), { ...DEPS, nodeBin: '/abs/node' })
   const body = readFileSync(join(h, '.local', 'bin', 'helm'), 'utf8')
@@ -402,86 +327,6 @@ test('在精簡 PATH 下 wrapper 仍然跑得起來', () => {
     env: { HOME: h, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HELM_NO_REAL_PREFS: '1' },
   })
   assert.match(out, /helm —/)
-})
-
-
-const UB = (extra: object = {}) => ({ ...DEPS, ubersichtInstalled: true, ...extra })
-
-test('裝了 Übersicht 就寫出桌面 widget', () => {
-  const h = home({})
-  const ub = fakePrefs()
-  const report = installHook(resolvePaths({ home: h }), UB({ ubersicht: ub }))
-  const widget = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx')
-  assert.equal(existsSync(widget), true, report.warnings.join('\n'))
-  assert.match(readFileSync(widget, 'utf8'), /export const command = /)
-})
-
-test('widget 走 wrapper 的絕對路徑 —— Übersicht 的 PATH 一樣很精簡', () => {
-  const h = home({})
-  const ub = fakePrefs()
-  installHook(resolvePaths({ home: h }), UB({ ubersicht: ub }))
-  const widget = readFileSync(
-    join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx'), 'utf8',
-  )
-  assert.ok(widget.includes(join(h, '.local', 'bin', 'helm')))
-})
-
-test('Übersicht 已經指定過 widget 資料夾時，裝進它掃描的那一個', () => {
-  const h = home({})
-  const mine = join(h, 'my-widgets')
-  const ub = fakePrefs({ widgetDir: mine })
-  installHook(resolvePaths({ home: h }), UB({ ubersicht: ub }))
-  assert.equal(existsSync(join(mine, 'helm.jsx')), true)
-  assert.equal(ub.store['widgetDir'], mine, '使用者選過的資料夾不該被改掉')
-})
-
-test('沒裝 Übersicht 時給出安裝指引，而不是默默跳過', () => {
-  const h = home({})
-  const report = installHook(resolvePaths({ home: h }), { ...DEPS, ubersichtInstalled: false })
-  assert.ok(
-    report.warnings.some((w) => w.includes('Übersicht') && w.includes('brew')),
-    report.warnings.join('\n'),
-  )
-})
-
-test('別人的 helm 佔住 wrapper 時，widget 改走 helm 自己的 shim', () => {
-  const h = home({})
-  const wrapper = join(h, '.local', 'bin', 'helm')
-  mkdirSync(dirname(wrapper), { recursive: true })
-  writeFileSync(wrapper, '#!/bin/sh\necho "Kubernetes Helm v3.16.2"\n')
-  const ub = fakePrefs()
-  installHook(resolvePaths({ home: h }), UB({ ubersicht: ub }))
-  const widget = readFileSync(
-    join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx'), 'utf8',
-  )
-  assert.ok(!widget.includes(wrapper), '不該指向別人的 helm')
-  assert.ok(widget.includes(join(h, '.helm', 'run-helm.sh')), widget.slice(0, 300))
-})
-
-test('uninstall 刪得掉自己寫的 widget，但不碰別人的', () => {
-  const h = home({})
-  const ub = fakePrefs()
-  const paths = resolvePaths({ home: h })
-  const dir = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets')
-  installHook(paths, UB({ ubersicht: ub }))
-  assert.equal(existsSync(join(dir, 'helm.jsx')), true)
-
-  const theirs = join(dir, 'weather.jsx')
-  writeFileSync(theirs, 'export const command = "date"\n')
-  uninstallHook(paths, UB({ ubersicht: ub }))
-  assert.equal(existsSync(join(dir, 'helm.jsx')), false)
-  assert.equal(existsSync(theirs), true, '別人的 widget 不該被刪')
-})
-
-test('widget 已存在且不是 helm 寫的就不覆寫', () => {
-  const h = home({})
-  const dir = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'helm.jsx'), 'export const command = "my own thing"\n')
-  const ub = fakePrefs()
-  const report = installHook(resolvePaths({ home: h }), UB({ ubersicht: ub }))
-  assert.match(readFileSync(join(dir, 'helm.jsx'), 'utf8'), /my own thing/)
-  assert.ok(report.warnings.some((w) => w.includes('helm.jsx')), report.warnings.join('\n'))
 })
 
 test('hook 已經裝過、但 PreToolUse 裡有看不懂的項目時，不得宣稱成功', () => {
@@ -622,15 +467,6 @@ test('uninstall 也清得掉搬家前那個位置的 plugin', () => {
   assert.equal(existsSync(legacy), false, '舊位置的 plugin 也要清掉')
 })
 
-test('widget 是 0644，plugin 是 0755 —— 一個是模組，一個是程式', () => {
-  const h = home({})
-  const ub = fakePrefs()
-  installHook(resolvePaths({ home: h }), { ...DEPS, ubersichtInstalled: true, ubersicht: ub })
-  const widget = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx')
-  assert.equal(statSync(widget).mode & 0o777, 0o644)
-  assert.equal(statSync(join(h, 'SwiftBar', 'helm.5s.sh')).mode & 0o777, 0o755)
-})
-
 test('新建的 settings.json 用兩空白縮排', () => {
   // The fallback indent had no test, so a fresh install writing 4-space JSON
   // into a file the user keeps in git would go unnoticed.
@@ -638,191 +474,6 @@ test('新建的 settings.json 用兩空白縮排', () => {
   installHook(resolvePaths({ home: h }), DEPS)
   const body = readFileSync(join(h, '.claude', 'settings.json'), 'utf8')
   assert.match(body, /\n {2}"hooks"/, body.slice(0, 120))
-})
-
-test('使用者改過 widget 之後，install 保留它並說出來', () => {
-  // The file's own second line invites the user to edit it and promises
-  // install will not overwrite. `isOurScript` only looked for the marker,
-  // which is on line one and nobody deletes — so every edit was silently
-  // destroyed, and reported as 「✓ 已安裝桌面 widget」.
-  const h = home({})
-  const paths = resolvePaths({ home: h })
-  const deps = { ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs() }
-  installHook(paths, deps)
-  const widget = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx')
-  const edited = `${readFileSync(widget, 'utf8')}\n// MY EDIT\n`
-  writeFileSync(widget, edited)
-
-  const report = installHook(paths, deps)
-  assert.equal(readFileSync(widget, 'utf8'), edited, '改過的內容不該消失')
-  assert.ok(
-    report.warnings.some((w) => w.includes('helm.jsx') && w.includes('改')),
-    report.warnings.join('\n'),
-  )
-  assert.ok(!report.steps.some((s) => s.includes('已安裝桌面 widget')), report.steps.join('\n'))
-})
-
-test('沒改過的 widget 照樣更新 —— 那是修好路徑的方式', () => {
-  const h = home({})
-  const paths = resolvePaths({ home: h })
-  const deps = { ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs() }
-  installHook(paths, deps)
-  const report = installHook(paths, { ...deps, repoRoot: '/moved' })
-  assert.ok(report.steps.some((s) => s.includes('已安裝桌面 widget')), report.warnings.join('\n'))
-})
-
-test('uninstall 保留使用者改過的 widget，並告訴他檔案還在', () => {
-  const h = home({})
-  const paths = resolvePaths({ home: h })
-  const deps = { ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs() }
-  installHook(paths, deps)
-  const widget = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx')
-  writeFileSync(widget, `${readFileSync(widget, 'utf8')}\n// MY EDIT\n`)
-
-  const report = uninstallHook(paths, deps)
-  assert.equal(existsSync(widget), true, '改過的檔案不該被刪')
-  assert.ok(report.warnings.some((w) => w.includes(widget)), report.warnings.join('\n'))
-})
-
-test('uninstall 把 helm 自己設定的資料夾偏好還原回未設定', () => {
-  // install listed 「已把 Übersicht 的 widget 資料夾設為 …」as a step; uninstall
-  // said nothing and left it. SwiftBar then points forever at a folder helm
-  // created, never asks again on first launch, and shows an empty menu bar
-  // with nothing linking it back to helm.
-  const h = home({})
-  const paths = resolvePaths({ home: h })
-  const sb = fakePrefs()
-  const ub = fakePrefs()
-  const deps = { ...DEPS, ubersichtInstalled: true, swiftbar: sb, ubersicht: ub }
-  installHook(paths, deps)
-  assert.ok(sb.store['PluginDirectory'], '前提：install 有設定它')
-
-  const report = uninstallHook(paths, deps)
-  assert.equal(sb.store['PluginDirectory'], undefined, 'helm 設的就該由 helm 收回')
-  assert.equal(ub.store['widgetDir'], undefined)
-  assert.ok(report.steps.some((s) => s.includes('資料夾')), report.steps.join('\n'))
-})
-
-test('使用者自己選過的資料夾，uninstall 不動它', () => {
-  const h = home({})
-  const paths = resolvePaths({ home: h })
-  const sb = fakePrefs({ PluginDirectory: join(h, 'my-plugins') })
-  const deps = { ...DEPS, swiftbar: sb }
-  installHook(paths, deps)
-  uninstallHook(paths, deps)
-  assert.equal(sb.store['PluginDirectory'], join(h, 'my-plugins'), '那是使用者的決定')
-})
-
-test('設定完 widget 資料夾要提醒重啟 Übersicht —— 它啟動時就把資料夾固定了', () => {
-  const h = home({})
-  const report = installHook(resolvePaths({ home: h }), {
-    ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs(),
-  })
-  assert.ok(
-    report.warnings.some((w) => w.includes('Übersicht') && w.includes('重')),
-    report.warnings.join('\n'),
-  )
-})
-
-test('裝了 widget 就要提到拖曳需要 Enable interaction', () => {
-  // The drag code is inert unless that global preference is on, and the card
-  // looks exactly like something you can drag either way.
-  const h = home({})
-  const report = installHook(resolvePaths({ home: h }), {
-    ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs(),
-  })
-  assert.ok(
-    report.warnings.some((w) => w.includes('interaction')),
-    report.warnings.join('\n'),
-  )
-})
-
-test('SwiftBar 那一半失敗時，Übersicht 仍然裝得起來 —— 兩者互不相干', () => {
-  // `installWidget` sits after the SwiftBar branch inside one try block, so a
-  // read-only plugin folder aborted `apply()` and the desktop widget was
-  // never installed at all — nor was the PATH warning printed.
-  const h = home({})
-  const pluginDir = join(h, 'SwiftBar')
-  mkdirSync(pluginDir, { recursive: true })
-  chmodSync(pluginDir, 0o500)
-  try {
-    const report = installHook(resolvePaths({ home: h }), {
-      ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs(),
-    })
-    assert.ok(
-      report.warnings.some((w) => w.includes('SwiftBar') || w.includes(pluginDir)),
-      `SwiftBar 的失敗要說出來：${report.warnings.join('\n')}`,
-    )
-    const widget = join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx')
-    assert.equal(existsSync(widget), true, '另一半不該被連坐')
-  } finally {
-    chmodSync(pluginDir, 0o700)
-  }
-})
-
-test('wrapper 走 --no-warnings —— 任何一個 byte 的 stderr 都會讓桌面變成錯誤卡片', () => {
-  // Übersicht's server sets HTTP 500 the moment the child writes anything to
-  // stderr, and the client turns that into `render({error})` — even when the
-  // JSON on stdout is complete. The hook already passes --no-warnings for
-  // speed; the wrapper needs it so a future Node deprecation notice does not
-  // replace the whole desktop board with an error message.
-  const h = home({})
-  installHook(resolvePaths({ home: h }), DEPS)
-  const body = readFileSync(join(h, '.local', 'bin', 'helm'), 'utf8')
-  assert.match(body, /--no-warnings/, body)
-})
-
-test('widget 的 fallback 也有 PATH 退路 —— 註解說跟 plugin 相同就要真的相同', () => {
-  // The plugin's fallback goes through `nodeInvocation()` and keeps
-  // `[ -x "$NODE" ] || NODE=node`; the widget's argv pinned the absolute path
-  // with no way out. After a version manager removes the old image the menu
-  // bar recovers and the desktop does not.
-  const h = home({})
-  const wrapper = join(h, '.local', 'bin', 'helm')
-  mkdirSync(dirname(wrapper), { recursive: true })
-  writeFileSync(wrapper, '#!/bin/sh\necho "Kubernetes Helm v3.16.2"\n')
-  const report = installHook(resolvePaths({ home: h }), {
-    ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs(),
-  })
-  const widget = readFileSync(
-    join(h, 'Library', 'Application Support', 'Übersicht', 'widgets', 'helm.jsx'), 'utf8',
-  )
-  assert.ok(!widget.includes(wrapper), report.warnings.join('\n'))
-  const shim = join(h, '.helm', 'run-helm.sh')
-  assert.ok(widget.includes(shim), `widget 應該指向 shim：${widget.slice(0, 300)}`)
-  assert.match(readFileSync(shim, 'utf8'), /^\[ -x "\$NODE" \] \|\| NODE=node$/m, 'shim 要帶退路')
-  assert.match(readFileSync(shim, 'utf8'), /--no-warnings/)
-})
-
-test('uninstall 也清掉 widget 用的 shim', () => {
-  const h = home({})
-  const paths = resolvePaths({ home: h })
-  const wrapper = join(h, '.local', 'bin', 'helm')
-  mkdirSync(dirname(wrapper), { recursive: true })
-  writeFileSync(wrapper, '#!/bin/sh\necho "Kubernetes Helm v3.16.2"\n')
-  const deps = { ...DEPS, ubersichtInstalled: true, ubersicht: fakePrefs() }
-  installHook(paths, deps)
-  const shim = join(h, '.helm', 'run-helm.sh')
-  assert.equal(existsSync(shim), true, '前提：別人的 helm 佔住 wrapper 時會建 shim')
-
-  uninstallHook(paths, deps)
-  assert.equal(existsSync(shim), false, 'shim 是 helm 寫的，要清掉')
-})
-
-test('資料夾不可用時要說出原因，而不是默默跳過', () => {
-  // `resolveScannedDir` produces the explanation; install has to print it.
-  // Dropping that one line left the user with an install that reported
-  // success and a menu bar that never appeared.
-  const h = home({})
-  const report = installHook(resolvePaths({ home: h }), {
-    ...DEPS,
-    swiftbar: { readPref: () => ({ kind: 'set', value: 'relative-path' }), writePref: () => {}, clearPref: () => {} },
-  })
-  assert.ok(
-    report.warnings.some((w) => w.includes('絕對路徑')),
-    `要說出為什麼沒裝：${report.warnings.join('\n')}`,
-  )
-  assert.equal(existsSync(join(h, 'SwiftBar', 'helm.5s.sh')), false)
 })
 
 const PLIST = ['Library', 'LaunchAgents', 'com.helm.serve.plist']

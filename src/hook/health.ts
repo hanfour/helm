@@ -1,7 +1,6 @@
 import {
   accessSync, constants, existsSync, readFileSync, readdirSync, rmSync, statSync,
 } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import type { Board } from '../board.ts'
 import type { HelmPaths } from '../paths.ts'
@@ -11,12 +10,6 @@ import { hasHelmHook, helmHookCommand } from './settings.ts'
 import { hasHelmCodexHook } from './codex-hooks.ts'
 import { HOOK_MARKER } from './snippet.ts'
 import { referencedPaths } from './referenced.ts'
-import { appInstalled } from './app-present.ts'
-import {
-  defaultSwiftBarDeps, PLUGIN_NAME, resolvePluginDir, type SwiftBarDeps,
-} from './swiftbar.ts'
-import { defaultUbersichtDeps, resolveWidgetDir, type UbersichtDeps } from './ubersicht.ts'
-import { WIDGET_NAME } from './widget.ts'
 import { agentLoaded, AGENT_LABEL } from '../serve/agent.ts'
 import { probeServe, type ProbeResult } from '../serve/probe.ts'
 import { resolveBindAddress, type BindResult } from '../serve/bind.ts'
@@ -26,10 +19,6 @@ import { readPeers, type PeersRead } from '../serve/peers.ts'
 
 const ORPHAN_MAX_AGE_MS = 30 * 86_400_000
 const ERROR_TAIL_LINES = 5
-const SWIFTBAR_APP = '/Applications/SwiftBar.app'
-const UBERSICHT_APP = '/Applications/Übersicht.app'
-const SWIFTBAR_BUNDLE = 'com.ameba.SwiftBar'
-const UBERSICHT_BUNDLE = 'tracesOf.Uebersicht'
 
 export interface Check {
   name: string
@@ -38,22 +27,7 @@ export interface Check {
   detail: string
 }
 
-/**
- * Everything about the two GUI apps that a test needs to control.
- *
- * `*Installed` is injected rather than probed because reading /Applications
- * made each check pass or fail according to what happened to be on the machine
- * running the suite — so on a CI box, the menu-bar and desktop assertions
- * quietly asserted nothing.
- */
 export interface CheckDeps {
-  swiftbar?: SwiftBarDeps
-  ubersicht?: UbersichtDeps
-  swiftbarInstalled?: boolean
-  ubersichtInstalled?: boolean
-  /** Injected for the same reason `*Installed` is — see above. */
-  swiftbarRunning?: boolean
-  ubersichtRunning?: boolean
   /**
    * serve 那四項檢查會跑 launchctl 與 curl 兩個外部指令，還會讀這台機器的
    * 網路介面。注入的理由與上面 `*Installed` 完全相同：不注入的話，既有的
@@ -80,44 +54,6 @@ export interface CheckDeps {
   peerProbe?: (address: string) => ProbeResult
 }
 
-/**
- * Whether the app is running, matched on its executable path rather than its
- * process name.
- *
- * `pgrep -x Übersicht` finds nothing while Übersicht is running: the process
- * name comes off the filesystem in NFD (`U` + U+0308) and a JS string literal
- * is NFC (U+00DC), so the two never compare equal. Matching a path fragment
- * that starts after the accented character sidesteps normalisation entirely,
- * and the `.app/Contents/MacOS` suffix is stable across /Applications,
- * ~/Applications and Setapp installs — the same reason `appInstalled` stopped
- * checking a hard-coded path.
- *
- * `pgrep` is in the bare PATH SwiftBar's launchd environment provides, so this
- * costs nothing that `helm doctor` was not already able to do.
- */
-function appRunning(pattern: string): boolean {
-  try {
-    execFileSync('pgrep', ['-f', pattern], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000,
-    })
-    return true
-  } catch {
-    // `pgrep` exits 1 when nothing matches, which is the answer, not an error.
-    return false
-  }
-}
-
-/**
- * The patterns handed to `pgrep -f`, deliberately free of any non-ASCII
- * character — `Übersicht` is truncated to `bersicht` for exactly that reason.
- * `runChecks` injects the result in tests, so nothing else would notice if
- * somebody "fixed" the spelling; `health.test.ts` asserts the ASCII property.
- */
-export const APP_PROCESS_PATTERNS = {
-  swiftbar: 'SwiftBar.app/Contents/MacOS',
-  ubersicht: 'bersicht.app/Contents/MacOS',
-} as const
-
 export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}): Check[] {
   return [
     hookInstalled(paths),
@@ -128,16 +64,6 @@ export function runChecks(paths: HelmPaths, board: Board, deps: CheckDeps = {}):
     registryParse(paths, board),
     prefsHealth(paths, board),
     runtimePaths(paths, deps),
-    swiftbar(
-      paths, deps.swiftbar ?? defaultSwiftBarDeps(),
-      deps.swiftbarInstalled ?? appInstalled(SWIFTBAR_APP, SWIFTBAR_BUNDLE),
-      deps.swiftbarRunning ?? appRunning(APP_PROCESS_PATTERNS.swiftbar),
-    ),
-    ubersicht(
-      paths, deps.ubersicht ?? defaultUbersichtDeps(),
-      deps.ubersichtInstalled ?? appInstalled(UBERSICHT_APP, UBERSICHT_BUNDLE),
-      deps.ubersichtRunning ?? appRunning(APP_PROCESS_PATTERNS.ubersicht),
-    ),
     ...serveChecks({
       // `??` 在這裡會讓注入的 `null` 落回真實讀取，測試就沒辦法表達
       // 「沒有 serve.json」這個狀態，所以改用 `in` 判斷有沒有被注入過。
@@ -586,12 +512,6 @@ function artefacts(paths: HelmPaths, deps: CheckDeps): Artefact[] {
   const wrapper = wrapperPath(paths)
   pushScript(found, 'helm wrapper', wrapper)
 
-  const plugin = resolvePluginDir(paths, deps.swiftbar ?? defaultSwiftBarDeps()).dir
-  if (plugin !== null) pushScript(found, 'SwiftBar plugin', join(plugin, PLUGIN_NAME))
-
-  const widgets = resolveWidgetDir(paths, deps.ubersicht ?? defaultUbersichtDeps()).dir
-  if (widgets !== null) pushScript(found, '桌面 widget', join(widgets, WIDGET_NAME))
-
   return found
 }
 
@@ -609,88 +529,6 @@ function pushScript(into: Artefact[], label: string, file: string): void {
 
 function wrapperPath(paths: HelmPaths): string {
   return join(paths.home, '.local', 'bin', 'helm')
-}
-
-function swiftbar(paths: HelmPaths, deps: SwiftBarDeps, installed: boolean, running: boolean): Check {
-  if (!installed) {
-    return {
-      name: 'SwiftBar',
-      ok: false,
-      detail: '未安裝，選單列看板無法運作。brew install --cask swiftbar，裝好後執行 helm install。',
-    }
-  }
-  // Checked against the folder SwiftBar actually scans, not the one helm would
-  // have picked. Those differing is precisely the failure that looks like
-  // success: plugin installed, executable, and the menu bar still empty.
-  const scan = resolvePluginDir(paths, deps)
-  if (scan.dir === null) {
-    return { name: 'SwiftBar', ok: false, detail: scan.warning ?? '設定讀不到。' }
-  }
-  const plugin = join(scan.dir, PLUGIN_NAME)
-  if (!existsSync(plugin)) {
-    return {
-      name: 'SwiftBar',
-      ok: false,
-      detail: `SwiftBar 掃描的是 ${scan.dir}，裡面沒有 helm 的 plugin。執行 helm install。`,
-    }
-  }
-  if (!isOurs(plugin)) return notOurs('SwiftBar', plugin)
-  // SwiftBar only runs plugins with the executable bit set, and a plugin that
-  // lost it fails silently — the menu bar simply shows nothing.
-  const executable = canAccess(plugin, constants.X_OK)
-  if (!executable) {
-    return {
-      name: 'SwiftBar',
-      ok: false,
-      detail: `${plugin} 沒有執行權限，SwiftBar 不會跑它。chmod +x 或重跑 helm install。`,
-    }
-  }
-  if (!running) return notRunning('SwiftBar', plugin, 'SwiftBar')
-  return { name: 'SwiftBar', ok: true, detail: plugin }
-}
-
-/**
- * The desktop half. Same failure mode as SwiftBar and checked the same way:
- * against the folder Übersicht actually scans, because a widget written
- * anywhere else leaves every check green and the wallpaper bare.
- */
-function ubersicht(paths: HelmPaths, deps: UbersichtDeps, installed: boolean, running: boolean): Check {
-  if (!installed) {
-    return {
-      name: 'Übersicht',
-      ok: false,
-      detail: '未安裝，桌面看板無法運作。brew install --cask ubersicht，裝好後執行 helm install。',
-    }
-  }
-  const scan = resolveWidgetDir(paths, deps)
-  if (scan.dir === null) {
-    return { name: 'Übersicht', ok: false, detail: scan.warning ?? '設定讀不到。' }
-  }
-  const widget = join(scan.dir, WIDGET_NAME)
-  if (!existsSync(widget)) {
-    return {
-      name: 'Übersicht',
-      ok: false,
-      detail: `Übersicht 掃描的是 ${scan.dir}，裡面沒有 helm 的 widget。執行 helm install。`,
-    }
-  }
-  if (!isOurs(widget)) return notOurs('Übersicht', widget)
-  if (!running) return notRunning('Übersicht', widget, 'Übersicht')
-  return { name: 'Übersicht', ok: true, detail: widget }
-}
-
-/**
- * Everything on disk is right and the board still shows nothing, because the
- * app that draws it is not running. Checked last, so a real installation
- * problem is never reported as「去啟動它」— the same reason the not-installed
- * branch comes first.
- */
-function notRunning(name: string, artefact: string, appName: string): Check {
-  return {
-    name,
-    ok: false,
-    detail: `${artefact} 裝好了，但 ${appName} 沒在跑，所以畫不出來。開啟 ${appName}（並在它的偏好裡設為開機啟動）。`,
-  }
 }
 
 /**
