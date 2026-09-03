@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { referencedPaths } from './referenced.ts'
 import { buildHookCommand } from './snippet.ts'
-import { buildWidget } from './widget.ts'
 
 test('從 hook 指令抽出解譯器、recorder，以及它的輸出位置', () => {
   // 照實抽出全部，順序就是它們在指令裡的順序。要不要檢查某一個存在，
@@ -30,11 +29,6 @@ test('從 SwiftBar plugin 抽出它依賴的 wrapper', () => {
   // green, because they only ever looked at the plugin file.
   const plugin = "#!/bin/sh\nexec '/h/.local/bin/helm' menu\n# HELM_LIVE_MARKER\n"
   assert.deepEqual(referencedPaths(plugin), ['/h/.local/bin/helm'])
-})
-
-test('從 widget 抽出 command 裡的路徑', () => {
-  const paths = referencedPaths(buildWidget(['/h/.local/bin/helm', 'status', '--json']))
-  assert.ok(paths.includes('/h/.local/bin/helm'), paths.join(', '))
 })
 
 test('只抽絕對路徑 —— status、--json、menu 這些不是檔案', () => {

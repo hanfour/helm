@@ -5,36 +5,20 @@ import { join } from 'node:path'
 import { runDoctor } from './doctor.ts'
 import { runInstall } from './install.ts'
 import { captureSync, scaffoldHome, SCRATCH } from './test-helpers.ts'
-import { NO_PREFS } from '../hook/test-prefs.ts'
 
 after(SCRATCH.cleanup)
 
-/**
- * Never the real `defaults` database — reads included. Reading the live
- * SwiftBar folder is enough to make install write into it.
- *
- * Both apps are reported present so the checks exercise their real branches
- * rather than whatever happens to be in /Applications on this machine.
- */
-// 兩個 app 一律當成已安裝。讀 /Applications 的話，這些測試的行為會
-// 取決於跑測試的機器 —— 在沒裝的機器上整段分支根本不會被執行。
 const FAKE = {
-  swiftbar: NO_PREFS,
-  ubersicht: NO_PREFS,
-  swiftbarInstalled: true,
-  ubersichtInstalled: true,
   // install 的 serve 那一段同樣不能取決於這台機器：沒注入的話，寫不寫 plist
   // 要看跑測試的那台機器此刻有沒有 tailnet 位址。
   hasTailnetAddress: true,
   agentLoaded: () => false,
   bootoutAgent: () => true,
 }
-// *Running 跟 *Installed 一樣要注入，否則 doctor 的測試會隨這台機器此刻有沒有
-// 開那兩個 app 而時綠時紅。
+// serve 與 Codex 的外部狀態都要注入，否則 doctor 的測試會隨這台機器的
+// launchd、網路介面或家目錄內容而時綠時紅。
 const CHECK_DEPS = {
   ...FAKE,
-  swiftbarInstalled: true, ubersichtInstalled: true,
-  swiftbarRunning: true, ubersichtRunning: true,
   serveRecord: null,
   serveAgentLoaded: false,
   serveProbe: () => ({ kind: 'failed' as const, reason: '測試不打真的服務' }),

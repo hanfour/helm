@@ -17,10 +17,7 @@ import { reconcileSessions } from '../reconcile/lifecycle.ts'
 import { readLiveMarker } from '../reconcile/live.ts'
 import { renderTable } from '../render/table.ts'
 import { attachTaskStatus } from './task-status-of.ts'
-import type { PrefsIO } from '../hook/defaults.ts'
 import type { CodexHooksRead } from '../hook/health.ts'
-import { defaultSwiftBarDeps } from '../hook/swiftbar.ts'
-import { defaultUbersichtDeps } from '../hook/ubersicht.ts'
 import type { BindResult } from '../serve/bind.ts'
 import type { ProbeResult } from '../serve/probe.ts'
 import type { ServeRecord } from '../serve/record.ts'
@@ -134,17 +131,14 @@ export function currentPaths(): HelmPaths {
 }
 
 /**
- * The two GUI apps' preference domains — sandboxed whenever the home
- * directory is.
+ * `HELM_FAKE_HOME` only isolates paths under the fake home.
  *
- * A fake home looks like isolation but the `defaults` database is shared with
- * the whole machine, so an end-to-end run against a fixture used to read the
- * real SwiftBar folder and install into it. That is the shape of both
- * pollution incidents this project has already had.
+ * A fake home looks like isolation, but some checks still query state shared
+ * by the machine. Tests have polluted the user's environment twice through
+ * that boundary, so the remaining serve and Codex checks are intercepted here
+ * too.
  */
 export function currentPrefs(): {
-  swiftbar: PrefsIO
-  ubersicht: PrefsIO
   serveRecord?: ServeRecord | null
   serveAgentLoaded?: boolean
   serveProbe?: (address: string, port: number) => ProbeResult
@@ -155,10 +149,7 @@ export function currentPrefs(): {
   codexMarkerSeen?: boolean
 } {
   if (process.env['HELM_FAKE_HOME'] === undefined) {
-    return { swiftbar: defaultSwiftBarDeps(), ubersicht: defaultUbersichtDeps() }
-  }
-  const sandboxed: PrefsIO = {
-    readPref: () => ({ kind: 'unset' }), writePref: () => {}, clearPref: () => {},
+    return {}
   }
   // `HELM_FAKE_HOME` 只讓 currentPaths() 指向 fixture 目錄，`agentLoaded`
   // （launchctl）、resolveBindAddress／hasTailnetAddress（讀這台機器的網路
@@ -170,8 +161,6 @@ export function currentPrefs(): {
   // 在 HELM_FAKE_HOME 底下仍會落回讀這台機器真的網路介面，結果隨機器狀態
   // 時綠時紅。
   return {
-    swiftbar: sandboxed,
-    ubersicht: sandboxed,
     serveRecord: null,
     serveAgentLoaded: false,
     serveProbe: () => ({ kind: 'failed', reason: 'HELM_FAKE_HOME 沙箱環境，不打真的 helm serve' }),

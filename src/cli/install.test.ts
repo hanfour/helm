@@ -4,22 +4,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInstall, runUninstall } from './install.ts'
 import { captureSync, scaffoldHome, SCRATCH } from './test-helpers.ts'
-import { NO_PREFS } from '../hook/test-prefs.ts'
 
 after(SCRATCH.cleanup)
 
-/**
- * Never the real `defaults` database. A test that reaches it writes into the
- * settings of an app the user actually runs — which is how one of these tests
- * pointed Übersicht at a temp directory it then deleted.
- */
-// 兩個 app 一律當成已安裝。讀 /Applications 的話，這些測試的行為會
-// 取決於跑測試的機器 —— 在沒裝的機器上整段分支根本不會被執行。
 const FAKE = {
-  swiftbar: NO_PREFS,
-  ubersicht: NO_PREFS,
-  swiftbarInstalled: true,
-  ubersichtInstalled: true,
   // 同理，serve 那三項也一律注入：不注入的話 uninstall 會去問這台機器的
   // launchd，而它真的有可能把使用者正在用的 com.helm.serve 停掉。
   hasTailnetAddress: true,
