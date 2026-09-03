@@ -13,7 +13,8 @@ import type { SessionState } from '../types.ts'
  *     一個 sdk-cli 的 session 崩掉代表某個自動化流程斷在半路，而使用者不會
  *     主動去下 `--all` 找它。
  *   - 有任務狀態代表行程結束但任務沒結束。這種 session 不能被過濾藏起來，
- *     否則使用者會看不到仍需處理的工作。
+ *     否則使用者會看不到仍需處理的工作。這條規則要和 `render/table.ts` 的
+ *     摺疊行為保持一致：摺疊只藏底下每個 session 都已結束的專案。
  */
 export function keepSession(s: SessionState, includeAll: boolean): boolean {
   if (includeAll) return true

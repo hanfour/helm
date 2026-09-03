@@ -156,7 +156,7 @@ test('舊版偏好檔沒有這個欄位時不會整份作廢', () => {
   assert.equal(prefs.projects['/p']?.pinned, true)
 })
 
-test('showProgrammatic 設為 true 時讀得回 true —— 這是選單列與桌面卡片唯一的解除入口', () => {
+test('showProgrammatic 設為 true 時讀得回 true：這是顯示程式跑的 session 的開關', () => {
   const f = tmpFile(JSON.stringify({ version: 1, projects: {}, showProgrammatic: true }))
   const { prefs } = readPrefs(f)
   assert.equal(prefs.showProgrammatic, true)

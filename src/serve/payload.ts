@@ -51,8 +51,9 @@ export interface FleetPayload {
  * 把一份 `Board` 轉成頁面吃的形狀。
  *
  * 這裡不做任何判定。`lifecycle`、`nativeStatus`、`confidence` 全部原樣搬過來，
- * 由 `reconcileSessions` 算好。手機頁面只接收這份結果，不在另一個呈現層重算，
- * 這就是為什麼這裡只搬不算。
+ * 由 `reconcileSessions` 算好。這個專案曾發生過一次：同一個判定被手抄成第二份，
+ * 兩個呈現面對同一個 session 說了不同的話。因此判定邏輯只放在
+ * `reconcileSessions`，這裡只搬它的結果。
  */
 export function toPayload(board: Board, hostName: string, generatedAt: number): FleetPayload {
   return {

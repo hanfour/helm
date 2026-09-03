@@ -44,9 +44,12 @@ export function refreshArgs(entry: string = ENTRY): string[] {
 /**
  * Starts `helm pr-refresh` and forgets about it.
  *
- * `detached` + `unref` + `stdio: 'ignore'` are required together: a
- * LaunchAgent-managed helm process must stay independent of the `gh` sweep,
- * so a child inheriting its pipes would keep the caller tied to that work.
+ * `helm serve` passes `NO_PR_REFRESH`; this background refresh is triggered by
+ * one-shot terminal commands such as `helm status` and `helm sessions`. The
+ * `gh` sweep takes a few seconds, so a child inheriting the user's terminal
+ * pipes would keep the parent command from returning its prompt immediately.
+ * `detached`, `unref`, and `stdio: 'ignore'` are required together so the
+ * parent can finish while the background refresh continues.
  *
  * The interpreter is `process.execPath` rather than `node` — under a version
  * manager that resolves to the real binary, even when a LaunchAgent supplies

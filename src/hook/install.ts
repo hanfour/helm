@@ -253,8 +253,8 @@ function apply(
       + '選了不信任的話 hook 不會執行，helm 對 Codex 的判定會留在低信心，helm doctor 的「Codex hook」那一項會說沒有回報過。')
   }, warnings)
 
-  // 與兩個 GUI app 一樣獨立處理：LaunchAgents 目錄不可寫時，不能連帶讓
-  // 前面已經完成的步驟變成沒回報。
+  // helm serve 的 LaunchAgent 可能因 LaunchAgents 目錄不可寫而失敗，不能連帶
+  // 讓前面已經完成的 hook、wrapper 與 Codex hook 步驟變成沒回報。
   isolate(
     'helm serve',
     () => installAgent(paths, deps, { nodeBin, entryRaw }, steps, warnings),
@@ -336,8 +336,7 @@ function installAgent(
   steps.push(`已寫入 ${plist}`)
   // 已經載入的 job 不會因為 plist 的內容變了就跟著換，而 `launchctl load` 對
   // 它會直接失敗。每一次重裝都是這個情況：plist 指向新的 repo 或新的 Node，
-  // 跑著的還是舊的那一份，doctor 三項全綠。這和任何已載入的舊設定沒有
-  // 跟著更新是同一個形狀。
+  // 跑著的還是舊的那一份，doctor 三項全綠。
   warnings.push(isAgentLoaded(deps)
     ? `helm serve 已經在跑，它讀的還是舊的設定。執行 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它換上剛寫入的這一份。`
     : `helm serve 要 launchctl load ${plist} 或重新登入才會開始跑。`)

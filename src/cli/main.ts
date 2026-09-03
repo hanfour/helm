@@ -12,12 +12,12 @@ const USAGE = `helm — 本機 agent CLI 艦隊看板
   helm brief <專案或 id> [--refresh]  顯示交接簡報；給專案名則取最近的 session
   helm open  <專案或 id> [--no-brief]
                     [--refresh]       開終端機接續，並把簡報寫成檔案讓它讀
-  helm install                        安裝 hook 與選單列 plugin（會先備份設定）
-  helm uninstall                      移除 hook 與看板，還原被 helm 改過的設定
+  helm install                        安裝 hook 與背景服務（會先備份設定）
+  helm uninstall                      移除 hook 與背景服務，還原被 helm 改過的設定
                                       （live 檔、快取與備份保留）
   helm pin|unpin <專案>               釘選／取消釘選（釘選的專案不受 14 天窗口約束）
   helm hide|show <專案>               隱藏／取消隱藏
-  helm pr-refresh                     在背景更新 PR 狀態（由看板自己呼叫）
+  helm pr-refresh                     在背景更新 PR 狀態（由 helm status、helm sessions 呼叫）
   helm serve                          起一個唯讀服務，讓手機看得到這台的 session
   helm peer [add <位址>|remove <名字>]
                                       管理要合併進看板的其他機器

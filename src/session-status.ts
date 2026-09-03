@@ -23,8 +23,12 @@ export function statusOf(s: SessionState, nowMs: number): StatusKey {
   // 回滾開關（spec §14）。上線後若發現「跑完了」誤判率高，設這個環境變數就
   // 退回舊行為，不必改 code 重裝。但這裡讀到的是「這個行程」的環境變數：
   // helm status／helm sessions／helm open 直接繼承使用者的 shell 環境，
-  // helm serve 則繼承 LaunchAgent 載入時的環境。終端機事後 export 不會改變
-  // 已經啟動的服務；要讓服務也退回舊行為，得重啟它的 LaunchAgent。
+  // helm serve 則繼承 LaunchAgent 載入時的環境。終端機的 export 只改這個 shell，
+  // 已載入的 LaunchAgent 有自己的環境；launchctl kickstart 重用的是 launchd
+  // 的 GUI session 環境，不會讀你的 shell。要讓 helm serve 看到它，先執行
+  // `launchctl setenv HELM_NO_DONE 1` 設定整個登入 session，再執行
+  // `launchctl kickstart -k gui/$(id -u)/com.helm.serve`；也可以把
+  // `EnvironmentVariables` 寫進 plist 後重新安裝。
   if (process.env['HELM_NO_DONE'] !== undefined) return 'idle'
   // 「沒看到它忙」不等於「看到它閒」。registry 讀不到、status 是模型不認得的
   // 值（Claude Code 已經有第三個值 shell）都落在這裡。
