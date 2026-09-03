@@ -2,9 +2,9 @@ import { runChecks, sweepStaleLive, type CheckDeps } from '../hook/health.ts'
 import { collectStatus, currentPaths, currentPrefs } from './status.ts'
 
 /**
- * `deps` exists so tests never reach the real preference database. One that
- * did read the live SwiftBar folder and installed a fixture's plugin over the
- * working one — silently, with the suite green.
+ * `deps` exists so tests never reach the real machine state. Without it, a
+ * doctor test could query the host's LaunchAgent, network, or Codex files and
+ * stay green or red based on whatever happened to be running there.
  */
 export function runDoctor(_argv: readonly string[], deps: CheckDeps = {}): number {
   const now = Date.now()

@@ -86,7 +86,7 @@ function statusRank(k: StatusKey | null): number {
  * 「不管規則怎麼算，這個要在」。同一個開關不能在納入那一層壓過系統判定、在
  * 排序這一層被系統判定壓過。
  *
- * 只在這裡排。`groupIntoProjects` 維持時間排序，這樣選單列與桌面卡片的列不會
+ * 只在這裡排。`groupIntoProjects` 維持時間排序，讓不做狀態排序的呈現面不會
  * 因為狀態改變而在使用者眼前跳位。
  */
 function byPinnedThenStatusThenRecent(a: ProjectView, b: ProjectView): number {
@@ -97,7 +97,7 @@ function byPinnedThenStatusThenRecent(a: ProjectView, b: ProjectView): number {
 }
 
 /**
- * 摺起來的那條線與選單列的 `renderFinished` 相同：`aggregateStatus === null`。
+ * 摺起來的條件只有 `aggregateStatus === null`，也就是底下每個 session 都結束了。
  * 中斷的專案是 `'crashed'` 不是 `null`，永遠摺不進去 —— 那正是最不該藏的東西。
  *
  * 釘選的不摺。釘選的意思是使用者要一直看到它，摺起來等於讓釘選失效，而

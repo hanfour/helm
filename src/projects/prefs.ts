@@ -12,8 +12,8 @@ const PrefsSchema = z.object({
   /**
    * 預設就把程式跑的 session 也列出來。
    *
-   * 四個面共用同一份 prefs（`group.ts:20` 的 `GroupDeps` 已經在傳），所以改這裡
-   * 就四個面一起改。選單列與桌面卡片沒有旗標可帶，這是它們唯一的入口。
+   * 所有呈現面共用同一份 prefs（`group.ts:20` 的 `GroupDeps` 已經在傳），所以
+   * 改這裡就一起改。沒有旗標可帶的呈現面，也只能從這份 prefs 讀取選擇。
    */
   showProgrammatic: z.boolean().default(false),
 })

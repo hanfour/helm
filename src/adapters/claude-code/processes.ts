@@ -96,7 +96,7 @@ export type PsRunner = (pids: readonly number[]) => Map<number, string> | null
  * flat ~42 ms the moment there is more than one PID, while a single-PID query
  * costs ~3.4 ms. The board typically tracks a handful of live sessions, so the
  * batch that looks like the efficient choice was the expensive one — and it
- * was 21% of `helm menu`'s whole 200 ms budget.
+ * was 21% of the whole 200 ms fast-path budget.
  */
 const BATCH_THRESHOLD = 12
 

@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { buildRefreshEnv, refreshArgs, spawnPrRefresh } from './spawn.ts'
 
 test('PATH 補上常見的套件管理器路徑 —— gh 不在 launchd 的裸 PATH 裡', () => {
-  // 這是整個 P5 在真實部署下從沒成功過的原因：SwiftBar 從登入項啟動，
-  // plugin 拿到 /usr/bin:/bin:/usr/sbin:/sbin，而 gh 裝在 /opt/homebrew/bin。
+  // 這是整個 P5 在真實部署下從沒成功過的原因：LaunchAgent 啟動的 helm 行程
+  // 拿到 /usr/bin:/bin:/usr/sbin:/sbin，而 gh 裝在 /opt/homebrew/bin。
   // 使用者看到的是「找不到 gh，安裝方式：brew install gh」—— 叫他去裝一個
   // 已經裝好的東西。
   const env = buildRefreshEnv({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })

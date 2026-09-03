@@ -7,7 +7,7 @@ const ENTRY = fileURLToPath(new URL('../cli/main.ts', import.meta.url))
 /**
  * Where package managers put `gh`, in the order they should be searched.
  *
- * The board runs under SwiftBar and Übersicht, which launchd starts with
+ * `helm serve` runs under a LaunchAgent and inherits launchd's bare PATH,
  * `/usr/bin:/bin:/usr/sbin:/sbin` — and `gh` is in none of those. Measured:
  * the entire PR feature had never once succeeded in its real deployment
  * path, and the failure surfaced as「找不到 gh，安裝方式：brew install gh」to a
@@ -44,13 +44,13 @@ export function refreshArgs(entry: string = ENTRY): string[] {
 /**
  * Starts `helm pr-refresh` and forgets about it.
  *
- * `detached` + `unref` + `stdio: 'ignore'` are required together: SwiftBar
- * waits for its plugin's pipes to close, so a child inheriting stdout would
- * hold the menu bar for the whole `gh` sweep.
+ * `detached` + `unref` + `stdio: 'ignore'` are required together: a
+ * LaunchAgent-managed helm process must stay independent of the `gh` sweep,
+ * so a child inheriting its pipes would keep the caller tied to that work.
  *
  * The interpreter is `process.execPath` rather than `node` — under a version
- * manager that resolves to the real binary, which exists in the bare PATH a
- * GUI-launched process gets.
+ * manager that resolves to the real binary, even when a LaunchAgent supplies
+ * only the bare PATH.
  */
 /** Returns whether a process was actually started. */
 export function spawnPrRefresh(paths: HelmPaths): boolean {
@@ -66,7 +66,7 @@ export function spawnPrRefresh(paths: HelmPaths): boolean {
     env: buildRefreshEnv(process.env, process.env['HELM_FAKE_HOME'] ?? paths.home),
   })
   // `spawn` reports failure asynchronously. Without this listener Node throws
-  // on the unhandled 'error' event and takes `helm menu` down with it — the
+  // on the unhandled 'error' event and takes `helm status` down with it — the
   // caller's try/catch only ever covered the synchronous path.
   child.on('error', () => {
     // A refresh that could not start is a stale PR row and nothing else.

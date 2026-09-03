@@ -148,8 +148,8 @@ test('剛跑完的 session 在清單裡要說「跑完了」，不是「等輸�
   // registry 沒寫 statusUpdatedAt 時，idleSince 退回 registry 自己的
   // updatedAt（scaffoldHome 寫的是 Date.now()），落在 done 的窗口內。
   // listLive 以前只看 nativeStatus，跳過了 statusOf 的三個防護，於是這裡
-  // 永遠說「等輸入」，跟看板另外三個面（table／sessions／swiftbar）對同
-  // 一個 session 說的話不一致，正是 faces.test.ts 要防的事。
+  // 永遠說「等輸入」，跟另外兩個面（table／sessions）對同一個 session 說的話
+  // 不一致，正是 faces.test.ts 要防的事。
   const home = scaffold('proj', [live(A, process.pid, 'busy'), live(B, process.ppid, 'idle')])
   const r = await run(home, ['proj'])
   const line = r.err.split('\n').find((l) => l.includes('bbbb2222')) ?? ''

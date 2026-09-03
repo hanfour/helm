@@ -34,7 +34,7 @@ export function groupIntoProjects(
   // Immutability applies to what crosses this function's boundary, not to a
   // local accumulator that never escapes it. Copying the whole map once per
   // session made grouping quadratic — 499 sessions meant ~124,000 entry copies
-  // on a path `helm menu` runs every 5 seconds.
+  // on a repeatedly scanned path.
   const byPath = new Map<string, SessionState[]>()
   for (const s of sessions) {
     const group = byPath.get(s.cwd)

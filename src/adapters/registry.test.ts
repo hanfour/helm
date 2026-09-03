@@ -30,8 +30,8 @@ test('invalid 是各 adapter 的總和 —— 不能只報其中一個', () => {
 })
 
 test('一個 adapter 丟例外時另一個照樣出得來', () => {
-  // 這是 P3 install 的教訓：兩個彼此獨立的整合共用一個 try，
-  // 於是 SwiftBar 資料夾唯讀就讓 Übersicht 完全沒被安裝。
+  // 這是 P3 install 的教訓：兩個彼此獨立的步驟共用一個 try，
+  // 第一個出錯就讓第二個完全沒被回報。
   const r = collectFromAdapters([
     adapter('claude-code', () => { throw new Error('boom') }),
     adapter('codex', () => ({ sessions: [state({ adapterId: 'codex' })], invalid: 0 })),

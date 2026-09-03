@@ -24,9 +24,9 @@ test('從 wrapper 抽出釘住的 node 與進入點', () => {
 })
 
 test('從 SwiftBar plugin 抽出它依賴的 wrapper', () => {
-  // The plugin is two lines and does nothing itself — when the wrapper it
-  // calls disappears, the menu bar goes to ⚠ and every doctor check stays
-  // green, because they only ever looked at the plugin file.
+  // The script is only a thin handoff. When the wrapper it calls disappears,
+  // it fails before the command can run, while a file-existence-only check
+  // would still report the script as healthy.
   const plugin = "#!/bin/sh\nexec '/h/.local/bin/helm' menu\n# HELM_LIVE_MARKER\n"
   assert.deepEqual(referencedPaths(plugin), ['/h/.local/bin/helm'])
 })

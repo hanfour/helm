@@ -18,8 +18,7 @@ const EXT = '.jsonl'
  * Claude Code deletes the registry file on clean exit, so the registry alone
  * shows nothing after a reboot (spec §4.1).
  *
- * Two deliberate limits keep this inside the 200 ms budget that `helm menu`
- * polls against every five seconds:
+ * Two deliberate limits keep this inside the 200 ms budget for a status scan:
  *
  *   - It reads a 32 KB tail window of each transcript to recover `entrypoint`
  *     (spec §4.2), and nothing else. Measured against the shipped

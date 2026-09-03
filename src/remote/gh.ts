@@ -134,7 +134,7 @@ function explain(err: unknown): string {
   }
   // The most common failure of all — a laptop off the network — and the only
   // one that used to fall through to the passthrough, which put a full API
-  // URL into the menu bar.
+  // URL into the status output.
   if (/dial tcp|no such host|connection refused|proxyconnect|check your internet/i.test(stderr)) {
     return '連不上 GitHub，PR 狀態這次沒更新。網路恢復後會自己補上。'
   }

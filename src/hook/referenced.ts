@@ -1,14 +1,12 @@
 /**
  * The absolute paths a generated artefact depends on at run time.
  *
- * Every script helm writes — the hook command, the wrapper, the SwiftBar
- * plugin, the Übersicht widget — is a couple of lines that hand off to
- * something else. Checking that those *files* exist says nothing about
- * whether they can run: a wrapper whose pinned Node was deleted by a version
- * manager, or a plugin whose wrapper the user tidied out of ~/.local/bin,
- * fails at exec time. The menu bar goes blank, the hook stops recording, and
- * `helm doctor` reports nine green checks because it only ever looked at the
- * files helm wrote.
+ * Every script helm writes, such as the hook command and the wrapper, consists
+ * of a couple of lines that hand off to something else. Checking that those
+ * *files* exist says nothing about whether they can run: a wrapper whose
+ * pinned Node was deleted by a version manager, or whose entry point moved,
+ * fails at exec time. The hook stops recording, and `helm doctor` reports
+ * green checks because it only ever looked at the files helm wrote.
  *
  * Everything helm emits is shell-single-quoted, which is what makes this
  * recoverable: `'…'` has no escape sequences inside except the `'\''`

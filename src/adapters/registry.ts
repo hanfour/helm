@@ -39,11 +39,11 @@ export interface CollectResult {
 /**
  * Runs every adapter, isolating each one.
  *
- * The isolation is the point. These are independent data sources, and P3's
- * installer taught this the hard way: two unrelated integrations sharing one
- * try block meant a read-only SwiftBar folder left the Übersicht widget
- * uninstalled. An unreadable ~/.codex must not cost the user their Claude
- * Code board, and vice versa — but the loss has to be *said*, not swallowed.
+ * The isolation is the point. These are independent data sources, and the
+ * installer taught this the hard way: two unrelated operations sharing one try
+ * block let a failure in one hide the result of the other. An unreadable
+ * ~/.codex must not cost the user their Claude Code board, and vice versa,
+ * but the loss has to be *said*, not swallowed.
  */
 export function collectFromAdapters(adapters: readonly Adapter[]): CollectResult {
   const sessions: SessionState[] = []

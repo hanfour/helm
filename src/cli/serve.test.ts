@@ -378,8 +378,8 @@ test('設定檔裡的機器會被問，結果出現在 /api/fleet', async (t) =>
 })
 
 test('/api/fleet 裡本機那一組與 /api/sessions 回的是同一份，不是第二份手抄的組裝', async (t) => {
-  // 規格 §12 指名的交叉比對。`widget.ts` 手抄了一份 `statusOf` 而吃過虧，
-  // 這一輪不能再生出第二份組裝：兩條路由都必須走同一個 `toPayload`。
+  // 規格 §12 指名的交叉比對。這一輪不能再生出第二份組裝：兩條路由都必須
+  // 走同一個 `toPayload`。
   const base = await startFleetServe(t, tmp(t), { board: () => RICH_BOARD })
   const fleet = await (await fetch(`${base}/api/fleet`)).json() as {
     machines: Array<{ self: boolean; payload: Record<string, unknown> | null }>

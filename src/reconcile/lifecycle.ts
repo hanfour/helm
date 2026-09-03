@@ -103,7 +103,7 @@ export function reconcileSessions(
       procStart: s.procStart,
       live,
       // Discovery already stat'ed these files. Re-statting every one of them
-      // here doubled the syscalls on a path `helm menu` runs every 5 seconds.
+      // here doubled the syscalls on a repeatedly scanned status path.
       transcriptMtimeMs: mtimeOf(s, deps),
     })
     return {
@@ -190,7 +190,7 @@ export function decideCodexLifecycle(input: CodexLifecycleInput): LifecycleVerdi
   //
   // Measured 2026-08-13 across this machine's 88 Codex sessions: 86 end on
   // `task_complete` or `turn_aborted` and 2 stop mid-turn. The two that put
-  // 「1 中斷」in the menu bar, sending the user hunting for a crash that had
+  // 「1 中斷」in status output, sending the user hunting for a crash that had
   // never happened, were finished `codex exec` batch jobs.
   if (input.endedWith === 'finished') return { lifecycle: 'ended_clean', confidence: 'low' }
   // `Math.max(0, …)` because a clock skew or a touched file can put the last
@@ -205,7 +205,7 @@ export function decideCodexLifecycle(input: CodexLifecycleInput): LifecycleVerdi
   // 「有未回收的斷點」, which overstates this.
   //
   // Measured 2026-08-14: one such run stopped mid-`reasoning` after 6.5
-  // minutes and put an orange 「1 中斷?」 in the menu bar. The verdict was
+  // minutes and put an orange 「1 中斷?」 in status output. The verdict was
   // factually right and the alarm was still noise — a parent Bash call timing
   // out or being cancelled makes this routine.
   if (input.isExec === true) return { lifecycle: 'ended_clean', confidence: 'low' }

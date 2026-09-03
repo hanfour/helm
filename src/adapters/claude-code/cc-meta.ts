@@ -17,7 +17,7 @@ export interface EntrypointCache {
  * 獨立的快取檔，不共用 `cache/store.ts`。
  *
  * 那個檔的 `writeCache` 是 read-modify-write 且沒有版本檢查，而它唯一的呼叫端
- * 是一次 57 到 86 秒的 LLM 路徑。讓 `helm menu` 每 5 秒寫同一個檔，會蓋掉剛
+ * 是一次 57 到 86 秒的 LLM 路徑。讓狀態掃描每 5 秒寫同一個檔，會蓋掉剛
  * 產生的簡報。
  *
  * 這裡的快取沒有上限也不會過期，這是對的而不只是圖方便：一份 transcript 的
@@ -41,7 +41,7 @@ export function loadEntrypointCache(file: string): EntrypointCache {
       dirty = true
     },
     flush: () => {
-      // 沒有新東西就不寫。`helm menu` 每 5 秒跑一次，重寫沒變的檔是純耗損。
+      // 沒有新東西就不寫。狀態掃描可能每 5 秒跑一次，重寫沒變的檔是純耗損。
       if (!dirty) return
       dirty = false
       writeAtomic(file, Object.fromEntries(entries))

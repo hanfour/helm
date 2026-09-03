@@ -331,7 +331,7 @@ function installed(extra: Parameters<typeof installHook>[1] = INSTALL_DEPS): str
 
 test('hook 釘住的 node 不見時檢查不通過 —— 那是版本管理器升級後的常態', () => {
   // Three reviewers found this independently: nvm/brew delete the old image,
-  // every artefact keeps pointing at it, the hook and the menu bar die
+  // every artefact keeps pointing at it, the hook and status output die
   // silently, and doctor reports nine green checks. `hook 錯誤紀錄` cannot
   // save it either — the failure happens before record.mjs is ever loaded, so
   // no log line is written and the check says "no errors".

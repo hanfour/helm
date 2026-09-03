@@ -336,8 +336,8 @@ function installAgent(
   steps.push(`已寫入 ${plist}`)
   // 已經載入的 job 不會因為 plist 的內容變了就跟著換，而 `launchctl load` 對
   // 它會直接失敗。每一次重裝都是這個情況：plist 指向新的 repo 或新的 Node，
-  // 跑著的還是舊的那一份，doctor 三項全綠 —— 跟 plugin 裝到 app 不掃描的
-  // 資料夾那次同一個形狀。
+  // 跑著的還是舊的那一份，doctor 三項全綠。這和任何已載入的舊設定沒有
+  // 跟著更新是同一個形狀。
   warnings.push(isAgentLoaded(deps)
     ? `helm serve 已經在跑，它讀的還是舊的設定。執行 launchctl kickstart -k gui/$(id -u)/${AGENT_LABEL} 讓它換上剛寫入的這一份。`
     : `helm serve 要 launchctl load ${plist} 或重新登入才會開始跑。`)
@@ -373,7 +373,7 @@ function stopAgent(deps: InstallDeps, steps: string[], warnings: string[]): void
 function legacyBoardPaths(paths: HelmPaths): string[] {
   return [
     join(defaultPluginDir(paths), PLUGIN_NAME),
-    // 舊版的預設位置，避免留下還會被 SwiftBar 掃到的 plugin。
+    // 舊版的預設位置，避免留下仍可能被舊版工具掃到的 plugin。
     join(paths.home, 'Library', 'Application Support', 'SwiftBar', PLUGIN_NAME),
     join(defaultWidgetDir(paths), WIDGET_NAME),
   ]

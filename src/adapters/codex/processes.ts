@@ -23,8 +23,8 @@ export function defaultProcessDeps(): ProcessDeps {
  *
  * A session whose cwd is in this set is running; everything else is decided
  * by how long ago it was last written to. Both commands live in
- * `/usr/bin:/bin:/usr/sbin:/sbin`, so this works under launchd's bare PATH —
- * which is what SwiftBar and Übersicht hand to the plugin.
+ * `/usr/bin:/bin:/usr/sbin:/sbin`, so this works under launchd's bare PATH,
+ * which is also what a LaunchAgent-managed `helm serve` receives.
  */
 export function liveCodexCwds(deps: ProcessDeps = defaultProcessDeps()): Set<string> {
   let pids: number[]

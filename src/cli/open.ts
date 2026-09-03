@@ -91,7 +91,7 @@ async function writeBrief(
 }
 
 /**
- * 跟其他面（`render/table.ts`、`render/sessions.ts`、`render/swiftbar.ts`）
+ * 跟其他面（`render/table.ts`、`render/sessions.ts`）
  * 同一組三個 CJK 字的標籤，理由見 `faces.test.ts` 開頭的說明：同一份資料，
  * 不同呈現面不能各說各話。這裡只有 `busy`／`done`／`idle` 用得到（傳進來的
  * `live` 已經先篩過 `lifecycle === 'running'`），但用 Record<StatusKey, …>

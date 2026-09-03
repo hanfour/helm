@@ -126,8 +126,8 @@ export function loadMetaCache(file: string): MetaCache {
       dirty = true
     },
     flush: () => {
-      // Nothing new means nothing to write. `helm menu` runs every five
-      // seconds; rewriting an unchanged file that often is pure churn.
+      // Nothing new means nothing to write. Status scans can repeat often;
+      // rewriting an unchanged file on every scan is pure churn.
       if (!dirty) return
       dirty = false
       writeAtomic(file, Object.fromEntries(entries))

@@ -29,8 +29,8 @@ const USAGE = `helm — 本機 agent CLI 艦隊看板
 `
 
 /**
- * Every subcommand is imported on demand. `helm menu` runs every five seconds
- * against a 200 ms contract, and statically importing the slow-path modules
+ * Every subcommand is imported on demand. `helm status` has a 200 ms contract,
+ * and statically importing the slow-path modules
  * (`summarize`, `cache`, `transcript`, the installer) charged it ~65 ms of
  * module graph it never touches — measured: `helm help`, which does nothing at
  * all, took 99-111 ms against Node's own 34-38 ms floor.

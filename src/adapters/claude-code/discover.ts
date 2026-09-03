@@ -48,11 +48,11 @@ export interface DiscoverDeps {
  *     time, and whether the session is busy or waiting for input.
  *
  * Fast path rules still hold here: never read a transcript's contents, never
- * spawn a subprocess. `helm menu` calls this every five seconds (spec §5.1).
+ * spawn a subprocess. `collectStatus` calls this on every status scan (spec §5.1).
  *
  * Liveness deliberately does NOT belong here — but note that `collectStatus`,
  * one layer up, *does* spawn `ps`, and that spawn is the most expensive thing
- * on the whole fast path (measured: 13 ms of `helm menu`'s ~130 ms). The rule
+ * on the whole fast path (measured: 13 ms of the ~130 ms status scan). The rule
  * above is about this module, not about the path as a whole.
  */
 export function discoverClaudeCode(

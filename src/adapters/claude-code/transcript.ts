@@ -64,8 +64,8 @@ const EMPTY: TranscriptDigest = {
 }
 
 /**
- * Slow path only. Never call this from collectStatus — the largest observed
- * transcript is 7679 lines and `helm menu` runs every five seconds.
+ * Slow path only. Never call this from collectStatus. The largest observed
+ * transcript is 7679 lines, and status scans may repeat frequently.
  */
 export function readTranscriptDigest(
   path: string,

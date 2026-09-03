@@ -40,10 +40,9 @@ export interface FleetPayload {
   /**
    * 偏好檔的狀態，同樣沿用 `Board` 的同名欄位。
    *
-   * 表格、選單列與桌面 widget 三個呈現面都帶著這個訊號，手機這一個是唯一漏掉
-   * 的。偏好檔被隔離時，pinned 的 14 天豁免會失效、hidden 的專案會冒出來，
-   * 手機上的清單就真的與 `helm status` 不一致 —— 而手機正是使用者最沒辦法
-   * 回頭去終端機交叉查證的那一個。
+   * `helm status` 與手機頁面都帶著這個訊號。偏好檔被隔離時，pinned 的 14 天
+   * 豁免會失效、hidden 的專案會冒出來，手機上的清單就真的與 `helm status`
+   * 不一致，而手機正是使用者最沒辦法回頭去終端機交叉查證的那一個。
    */
   prefsHealth: PrefsHealth
 }
@@ -52,8 +51,8 @@ export interface FleetPayload {
  * 把一份 `Board` 轉成頁面吃的形狀。
  *
  * 這裡不做任何判定。`lifecycle`、`nativeStatus`、`confidence` 全部原樣搬過來，
- * 由 `reconcileSessions` 算好。`widget.ts` 已經有一份手抄的 `statusOf` 複本，
- * 那份複本的存在就是為什麼這裡只搬不算。
+ * 由 `reconcileSessions` 算好。手機頁面只接收這份結果，不在另一個呈現層重算，
+ * 這就是為什麼這裡只搬不算。
  */
 export function toPayload(board: Board, hostName: string, generatedAt: number): FleetPayload {
   return {

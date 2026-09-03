@@ -74,7 +74,7 @@ test('寫不進快取時退避，不是每 5 秒重打一次 gh', () => {
 
 test('~/.helm 不存在時仍然啟動得了更新 —— 第一次跑就是這樣', () => {
   // tryCreate 沒有 mkdirSync，於是目錄不存在 → openSync ENOENT →
-  // 被當成「拿不到鎖」→ 從不 spawn。使用者第一次跑 helm menu 時
+  // 被當成「拿不到鎖」→ 從不 spawn。使用者第一次跑 helm status 時
   // PR 那一區永遠是空的，而且完全無聲。
   const dir = join(tempDir('helm-kick-'), 'not-created-yet')
   let spawned = 0

@@ -13,8 +13,7 @@ export interface RolloutFile {
 /**
  * Every rollout under `~/.codex/sessions` that has been written to recently.
  *
- * Two limits keep this inside the 200 ms budget that `helm menu` polls
- * against every five seconds:
+ * Two limits keep this inside the 200 ms budget for a status scan:
  *
  *   - It never reads file contents, only stats them. A rollout's first line
  *     alone is 8.6–18.6 KB, because it carries Codex's entire base

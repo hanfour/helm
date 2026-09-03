@@ -21,14 +21,10 @@ export function statusOf(s: SessionState, nowMs: number): StatusKey {
   if (s.lifecycle === 'ended_clean') return 'ended'
   if (s.nativeStatus === 'busy') return 'busy'
   // 回滾開關（spec §14）。上線後若發現「跑完了」誤判率高，設這個環境變數就
-  // 退回舊行為，不必改 code 重裝。但這裡讀到的是「這個行程」的環境變數，
-  // 涵蓋範圍只有 helm status／helm sessions／helm open 這三個直接繼承使用者
-  // shell 環境的呼叫。SwiftBar 選單列與 Übersicht 桌面卡片這兩個面都不會
-  // 因為使用者事後在終端機 export 這個變數而變：`helm menu` 是 SwiftBar
-  // plugin（`#!/bin/sh` + `exec ... menu`，見 hook/install.ts:248）啟動的子
-  // 行程，環境定格在 SwiftBar 啟動當下；桌面卡片走的是 widget.ts 的複本，
-  // 那份刻意不讀 process.env，理由見那份檔案裡對應的說明。要讓選單列與桌面
-  // 卡片也退回舊行為，得走 git revert 再重跑 helm install。
+  // 退回舊行為，不必改 code 重裝。但這裡讀到的是「這個行程」的環境變數：
+  // helm status／helm sessions／helm open 直接繼承使用者的 shell 環境，
+  // helm serve 則繼承 LaunchAgent 載入時的環境。終端機事後 export 不會改變
+  // 已經啟動的服務；要讓服務也退回舊行為，得重啟它的 LaunchAgent。
   if (process.env['HELM_NO_DONE'] !== undefined) return 'idle'
   // 「沒看到它忙」不等於「看到它閒」。registry 讀不到、status 是模型不認得的
   // 值（Claude Code 已經有第三個值 shell）都落在這裡。
@@ -62,8 +58,8 @@ export function aggregateStatus(
  * Whether a verdict is too uncertain to be stated as a fact.
  *
  * `ended_clean` is borrowed by the Codex adapter to mean "helm has stopped
- * guessing" — justified by its effect on the desktop being to draw no dot at
- * all. But the menu bar and `helm sessions` print the word 「已結束」, which is
+ * guessing" — justified by its effect on a rendered project being to draw no
+ * dot at all. But `helm status` and `helm sessions` print the word 「已結束」, which is
  * a claim helm has not earned. Every face that renders a label has to ask
  * this; putting it here is what stops the third one from forgetting.
  */

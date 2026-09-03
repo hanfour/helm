@@ -442,9 +442,9 @@ function prefsHealth(paths: HelmPaths, board: Board): Check {
  *
  * Every other check verifies that a file helm wrote is present. None of them
  * verified what those files hand off to — the pinned interpreter, the entry
- * point, the wrapper the plugin calls. So a version manager deleting an old
+ * point, the wrapper the hook depends on. So a version manager deleting an old
  * Node image, or the user tidying ~/.local/bin, or the repo moving, killed the
- * hook and the menu bar while `helm doctor` reported nine green checks. The
+ * hook while `helm doctor` reported green checks. The
  * `hook 錯誤紀錄` check cannot cover this either: the failure happens before
  * record.mjs is loaded, so nothing is ever written to the log and it reports
  * "no errors" precisely when the hook is dead.
@@ -509,7 +509,8 @@ function artefacts(paths: HelmPaths, deps: CheckDeps): Artefact[] {
     // each with its own check, and the log is *meant* to be absent.
     found.push({ label: 'PreToolUse hook', needs: referencedPaths(command).slice(0, 2) })
 
-    // 選單列 plugin 原本會從內容呼叫 wrapper，間接守住 wrapper 本身；plugin 已經移除，所以現在要明確檢查它。
+    // The hook does not necessarily expose the wrapper as a separate check, so
+    // verify this generated dependency explicitly.
     found.push({ label: 'helm wrapper', needs: [wrapper] })
   }
 

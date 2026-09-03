@@ -178,7 +178,7 @@ test('降級訊息走的是專屬分支，不是 fallback 原樣回吐', () => {
 
 test('斷網有自己的一句話，不是把整串 API URL 印到選單列上', () => {
   // 筆電斷網是最常見的失敗，而它原本是唯一沒有專屬句子的一個 ——
-  // 使用者會在選單列看到 `gh 失敗了：Get "https://api.github.com/search/issues?…`
+  // 使用者會在 status 輸出看到 `gh 失敗了：Get "https://api.github.com/search/issues?…`
   const r = searchMyPrs(failing({
     status: 1,
     stderr: 'Get "https://api.github.com/search/issues?q=x": dial tcp: lookup api.github.com: no such host',

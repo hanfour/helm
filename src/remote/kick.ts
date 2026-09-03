@@ -6,10 +6,10 @@ import type { RefreshPaths } from './refresh.ts'
 /**
  * Reads the cache and, if it is stale, starts a refresh in the background.
  *
- * Never waits. The board runs every five seconds against a `gh` sweep that
- * takes seconds; the whole point of the cache is that the two never meet.
+ * Never waits. A status scan can overlap with a `gh` sweep that takes seconds;
+ * the whole point of the cache is that the two never meet.
  * Whatever is on disk gets drawn — stale data with a timestamp beats a blank
- * space, and beats a frozen menu bar by a very long way.
+ * space, and beats a blocked status request by a very long way.
  */
 export function kickRefreshIfStale(
   paths: RefreshPaths,

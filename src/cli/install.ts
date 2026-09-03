@@ -7,10 +7,10 @@ import { currentPaths, currentPrefs } from './status.ts'
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
 /**
- * `overrides` exists for the tests. Without it they reach the real `defaults`
- * database, and one of them did: it wrote a temp path into Übersicht's own
- * settings and then deleted the directory. Nothing in helm should be able to
- * change the user's machine from a test run.
+ * `overrides` exists for the tests. Without it they query the real machine's
+ * network and LaunchAgent state, so their result depends on the host and an
+ * uninstall test could act on a service the user is running. Nothing in helm
+ * should be able to change the user's machine from a test run.
  */
 export function runInstall(_argv: readonly string[], overrides: Partial<InstallDeps> = {}): number {
   return report(installHook(currentPaths(), deps(overrides)), '安裝')
