@@ -4,7 +4,7 @@
 
 **Goal:** 移除 SwiftBar 選單列與 Übersicht 桌面 widget 的整合，讓 helm 只剩終端機與手機頁面兩條呈現路線。
 
-**Architecture:** 純刪除，沒有任何行為改進。從葉子往根拆：先拿掉沒有人依賴的指令與輸出格式，再拆兩個看板各自的整合，最後刪只服務它們的支援模組。install 這一版負責清掉自己裝過的兩個檔案，不留孤兒。
+**Architecture:** 純刪除，沒有任何行為改進。先拿掉最外層的葉子（`helm menu` 這個指令），再一次拆掉兩個看板的整合與它們的支援模組。原本想把後者切成三塊，實際跑的時候發現依賴纏繞（同樣四個檔案被三塊共同修改），任何切法都會留下編不過的中間狀態，所以合併成一個。install 這一版負責清掉自己裝過的兩個檔案，不留孤兒。
 
 **Tech Stack:** Node 24（TypeScript 直接執行，沒有 build step）、`node --test`、zod。不新增任何 npm 依賴。
 
@@ -46,13 +46,13 @@
 - Modify: `src/cli/main.ts`、`src/faces.test.ts`
 - Modify: `src/cli/main.test.ts`（如果它斷言了 `menu` 指令或 USAGE 的內容）
 
-**`src/render/swiftbar.ts` 不在這個 task**。它還有一個消費者在 `src/hook/widget.test.ts`（那個檔案 Task 2 才刪），所以它挪到 Task 3 跟 SwiftBar 的其餘部分一起走。這個 task 只把 `faces.test.ts` 對它的引用拿掉，檔案本身留著。
+**`src/render/swiftbar.ts` 不在這個 task**。它還有一個消費者在 `src/hook/widget.test.ts`（那個檔案 Task 2 才刪），所以它挪到 Task 2 跟兩個看板的其餘部分一起走。這個 task 只把 `faces.test.ts` 對它的引用拿掉，檔案本身留著。
 
 **Interfaces:**
 - Consumes: 無
 - Produces: 無。這個 task 之後 `helm menu` 這個指令不存在，`renderSwiftBar` 的消費者只剩 `src/hook/widget.test.ts`（Task 2 刪它）。
 
-**這個 task 為什麼先做**：`menu.ts` 與 `render/swiftbar.ts` 是這批裡最外層的葉子。`helm menu` 只有 SwiftBar plugin 會呼叫，而那個 plugin 在 Task 5 才會從使用者機器上被清掉；中間這段時間 plugin 會拿到「未知指令」，那是可接受的，因為使用者的 SwiftBar 沒在跑。
+**這個 task 為什麼先做**：`menu.ts` 與 `render/swiftbar.ts` 是這批裡最外層的葉子。`helm menu` 只有 SwiftBar plugin 會呼叫，而那個 plugin 在 Task 3 才會從使用者機器上被清掉；中間這段時間 plugin 會拿到「未知指令」，那是可接受的，因為使用者的 SwiftBar 沒在跑。
 
 - [ ] **Step 1: 確認沒有別的消費者**
 
@@ -119,187 +119,84 @@ git commit -m "refactor: 拿掉 helm menu 與選單列的輸出格式"
 ```
 
 ---
-
-### Task 2: 拆掉 Übersicht 整合
-
-**Files:**
-- Delete: `src/hook/widget.ts`、`src/hook/widget.test.ts`、`src/hook/ubersicht.ts`、`src/hook/ubersicht.test.ts`
-- Modify: `src/hook/health.ts`、`src/hook/install.ts`、`src/faces.test.ts`
-- Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`、`src/cli/doctor.test.ts`（拿掉針對 Übersicht 的測試與注入）
-
-**Interfaces:**
-- Consumes: Task 1 之後 `renderSwiftBar` 已不存在
-- Produces: `CheckDeps` 少掉 `ubersicht`、`ubersichtInstalled`、`ubersichtRunning` 三個欄位；`InstallDeps` 少掉 `ubersicht`、`ubersichtInstalled` 兩個。Task 3 會對 SwiftBar 做同樣的事。
-
-**注意**：`widget.ts` 裡有一份手抄的 `statusOf` 複本（因為 Übersicht 直接載入那個模組，`import` 進不來）。它跟著檔案一起走，這是這一輪順帶解決的積欠之一，不要試圖把它搬到別處。
-
-- [ ] **Step 1: 確認沒有別的消費者**
-
-```bash
-grep -rn "from '.*widget.ts'" src/
-grep -rn "from '.*ubersicht.ts'" src/
-```
-
-預期：`widget.ts` 被 `health.ts`、`install.ts`、`faces.test.ts`、`ubersicht.ts` 用；`ubersicht.ts` 被 `health.ts`、`install.ts` 用。都在這個 task 的範圍內。
-
-- [ ] **Step 2: 刪掉四個檔案**
-
-```bash
-rm src/hook/widget.ts src/hook/widget.test.ts src/hook/ubersicht.ts src/hook/ubersicht.test.ts
-```
-
-- [ ] **Step 3: 從 health.ts 拿掉那一項**
-
-刪掉這些：`ubersicht.ts` 與 `widget.ts` 的 import；`UBERSICHT_APP` 與 `UBERSICHT_BUNDLE` 兩個常數；`ubersicht()` 這個檢查函式；`runChecks` 回傳陣列裡呼叫它的那一段；`CheckDeps` 裡的 `ubersicht`、`ubersichtInstalled`、`ubersichtRunning` 三個欄位；`APP_PROCESS_PATTERNS` 裡的 `ubersicht` 那一筆；以及「執行路徑」檢查裡 widget 的那一條（約 589 行附近，`resolveWidgetDir` 相關）。
-
-`appRunning()` 與 `appInstalled` 這個 task 先留著，Task 3 拆完 SwiftBar 之後它們才會沒有消費者。
-
-- [ ] **Step 4: 從 install.ts 拿掉那一段**
-
-刪掉：`ubersicht.ts` 與 `widget.ts` 的 import；`InstallDeps` 裡的 `ubersicht`、`ubersichtInstalled`；`installWidget` 這個函式；約 213 行呼叫它的 `isolate('Übersicht', ...)` 那一行；以及 `uninstallHook` 裡的 `releaseWidgetDir` 呼叫（那是釋放 adopt 過的目錄，隨整合一起走）。
-
-**`uninstallHook` 移除檔案的能力要留著。** 那是 helm 清掉自己裝過的東西的唯一途徑，Task 5 會讓 `install` 也用它。但它現在依賴 `defaultWidgetDir()` 與 `WIDGET_NAME`，兩個都來自這個 task 要刪的檔案，所以把值內聯成 `install.ts` 自己的常數。2026-09-03 查到的值是：目錄 `join(paths.home, 'Library', 'Application Support', 'Übersicht', 'widgets')`、檔名 `'helm.jsx'`。**動手前打開 `ubersicht.ts` 與 `widget.ts` 確認這兩個值，不要照抄這裡。**
-
-`uninstallHook` 清單裡 SwiftBar 的那兩條（含一個舊位置）這個 task 不要動，Task 3 才處理。
-
-- [ ] **Step 5: 從 faces.test.ts 拿掉那個面**
-
-刪掉 `buildWidget` 的 import 與每一處用到它的斷言。這個檔案現在比對的是 `renderTable` 與 `renderSessions` 兩個面，開頭那段註解要跟著改成現在的實際情況，但**關於三個真實 bug 的那段理由保留**。
-
-- [ ] **Step 6: 清掉測試裡的注入**
-
-`src/hook/health.test.ts` 的 `checksOf` 輔助（約 80 行）預設注入了 `ubersicht`、`ubersichtInstalled`、`ubersichtRunning`，拿掉那三行。針對 Übersicht 那一項的測試整條刪掉。`src/cli/install.test.ts` 與 `src/cli/doctor.test.ts` 裡對應的注入與斷言同樣處理。
-
-- [ ] **Step 7: 型別檢查與測試**
-
-Run: `npm run typecheck`
-Expected: 沒有錯誤。
-
-Run: `npm test 2>&1 | tail -5`
-Expected: 全過。
-
-- [ ] **Step 8: Commit**
-
-```bash
-git add -A
-git commit -m "refactor: 拆掉 Übersicht 桌面 widget 的整合"
-```
-
----
-
-### Task 3: 拆掉 SwiftBar 整合
+### Task 2: 一次拆掉兩個看板的整合與它們的支援模組
 
 **Files:**
-- Delete: `src/hook/swiftbar.ts`、`src/hook/swiftbar.test.ts`、`src/render/swiftbar.ts`、`src/render/swiftbar.test.ts`
-- Modify: `src/hook/health.ts`、`src/hook/install.ts`
+- Delete: `src/hook/widget.ts`、`src/hook/widget.test.ts`、`src/hook/ubersicht.ts`、`src/hook/ubersicht.test.ts`、`src/hook/swiftbar.ts`、`src/hook/swiftbar.test.ts`、`src/render/swiftbar.ts`、`src/render/swiftbar.test.ts`、`src/hook/app-present.ts`、`src/hook/scan-dir.ts`、`src/hook/scan-dir.test.ts`、`src/hook/defaults.ts`、`src/hook/defaults.test.ts`、`src/hook/test-prefs.ts`
+- Modify: `src/hook/health.ts`、`src/hook/install.ts`、`src/cli/status.ts`、`src/cli/doctor.ts`、`src/faces.test.ts`、`src/hook/referenced.test.ts`
 - Modify: `src/hook/health.test.ts`、`src/cli/install.test.ts`、`src/cli/doctor.test.ts`
 
 **Interfaces:**
-- Consumes: Task 2 之後 `CheckDeps` 與 `InstallDeps` 已經少掉 Übersicht 那幾個欄位
-- Produces: `CheckDeps` 與 `InstallDeps` 不再有任何看板相關的欄位。`appRunning()`、`APP_PROCESS_PATTERNS`、`appInstalled` 在這個 task 之後沒有消費者，一併刪掉。
+- Consumes: Task 1 之後 `helm menu` 這個指令已經不存在
+- Produces: `CheckDeps` 與 `InstallDeps` 不再有任何看板相關的欄位；`src/cli/status.ts` 不再 export `currentPrefs`。Task 3 會用到這個 task 內聯下來的路徑常數。
 
-- [ ] **Step 1: 確認沒有別的消費者**
+**這個 task 為什麼這麼大**：原本的計畫把它切成三個（Übersicht、SwiftBar、支援模組），實際跑的時候發現依賴是纏繞的。`health.ts`、`install.ts`、`status.ts`、`doctor.ts` 被三者共同修改；`status.ts` 同時 import `defaults.ts` 的型別與 `ubersicht.ts` 的 `defaultUbersichtDeps`；`widget.ts` 又被 `install.ts`、`health.ts`、`faces.test.ts`、`referenced.test.ts` 分別引用。任何切法都會留下一個編不過的中間狀態。刪除工作的自然單位是一次刪乾淨。
+
+**已知的消費者全表**（2026-09-03 由兩次實際 grep 得到，**動手前自己再跑一次確認**）：
+
+| 模組 | 消費者 |
+|---|---|
+| `hook/widget.ts` | `faces.test.ts`、`referenced.test.ts`、`widget.test.ts`、`install.ts`、`health.ts` |
+| `hook/ubersicht.ts` | `cli/status.ts`、`ubersicht.test.ts`、`install.ts`、`health.ts` |
+| `hook/swiftbar.ts` | `health.ts`、`install.ts` |
+| `render/swiftbar.ts` | `widget.test.ts`（Task 1 已拿掉 `faces.test.ts` 的引用） |
+| `hook/app-present.ts` | `install.ts`、`health.ts` |
+| `hook/scan-dir.ts` | `swiftbar.ts`、`ubersicht.ts`、`install.ts` |
+| `hook/defaults.ts` | `cli/status.ts`（型別）、`swiftbar.ts`、`ubersicht.ts`、`test-prefs.ts`、`scan-dir.ts` |
+| `hook/test-prefs.ts` | 測試檔 |
+
+**這個 task 額外要收的兩筆**（Task 1 的審查留下的，都在 `src/faces.test.ts`）：
+
+1. 約 86 行的 `sessions` 輔助已經沒有任何呼叫端（原本的三個呼叫者在 Task 1 被刪了）。`tsc` 抓不到它，因為這個專案的 `tsconfig.json` 沒開 `noUnusedLocals`。刪掉它。
+2. 約 145 行有一句註解寫「這條守的是『另外兩個面什麼都不畫』」，而建立「兩個面」這個說法的那句話已經隨 Task 1 的測試被刪掉了。你拿掉 `buildWidget` 之後這個檔案剩下的面又會變，連同這一句改寫成當下實際成立的說法。
+
+- [ ] **Step 1: 確認消費者表仍然成立**
 
 ```bash
+grep -rn "from '.*hook/widget.ts'" src/
+grep -rn "from '.*ubersicht.ts'" src/
 grep -rn "from '.*hook/swiftbar.ts'" src/
 grep -rn "from '.*render/swiftbar.ts'" src/
-grep -rn "appInstalled\|appRunning\|APP_PROCESS_PATTERNS" src/
-```
-
-預期：`hook/swiftbar.ts` 只被 `health.ts` 與 `install.ts` 用；`render/swiftbar.ts` 只被它自己的測試用（Task 1 拿掉了 `faces.test.ts` 的引用，Task 2 刪掉了 `widget.test.ts`）；三個 app 相關的東西在這個 task 刪完之後應該只剩定義本身。
-
-- [ ] **Step 2: 刪掉兩個檔案**
-
-```bash
-rm src/hook/swiftbar.ts src/hook/swiftbar.test.ts src/render/swiftbar.ts src/render/swiftbar.test.ts
-```
-
-- [ ] **Step 3: 從 health.ts 拿掉那一項與行程比對**
-
-刪掉：`swiftbar.ts` 的 import；`SWIFTBAR_APP` 與 `SWIFTBAR_BUNDLE` 常數；`swiftbar()` 檢查函式；`runChecks` 裡呼叫它的那一段；`CheckDeps` 裡的 `swiftbar`、`swiftbarInstalled`、`swiftbarRunning`；「執行路徑」檢查裡 plugin 的那一條；以及現在已經沒有消費者的 `appRunning()`、`APP_PROCESS_PATTERNS`、`appInstalled` 的 import。
-
-`APP_PROCESS_PATTERNS` 是 export 的，刪之前 grep 一次確認沒有別人用（它的註解解釋了 Übersicht 名稱的 NFD／NFC 問題，那段理由跟著走）。
-
-- [ ] **Step 4: 從 install.ts 拿掉那一段**
-
-刪掉：`swiftbar.ts` 與 `app-present.ts` 的 import；`InstallDeps` 裡的 `swiftbar`、`swiftbarInstalled`；`installPlugin` 函式；`isolate('SwiftBar', ...)` 那一行；`uninstallHook` 裡的 `releasePluginDir` 呼叫。
-
-與 Task 2 同樣的處理：**`uninstallHook` 移除 plugin 檔案的能力要留著**，把 `defaultPluginDir()` 與 `PLUGIN_NAME` 的值內聯成常數。2026-09-03 查到的值是：目錄 `join(paths.home, 'SwiftBar')`、檔名 `'helm.5s.sh'`。清單裡還有第三條是舊的 SwiftBar 位置（`join(paths.home, 'Library', 'Application Support', 'SwiftBar', PLUGIN_NAME)`），那一條也要留著，早期版本裝在那裡的使用者才清得掉。**動手前打開 `swiftbar.ts` 確認這些值。**
-
-- [ ] **Step 5: 刪掉 app-present.ts**
-
-```bash
 grep -rn "from '.*app-present.ts'" src/
-```
-
-預期：沒有輸出。確認之後：
-
-```bash
-rm src/hook/app-present.ts
-```
-
-那個檔案沒有自己的測試檔。
-
-- [ ] **Step 6: 清掉測試裡的注入**
-
-`src/hook/health.test.ts` 的 `checksOf` 拿掉 `swiftbar`、`swiftbarInstalled`、`swiftbarRunning` 三行與 SwiftBar 那一項的測試。`src/cli/install.test.ts` 與 `src/cli/doctor.test.ts` 同樣處理。
-
-- [ ] **Step 7: 型別檢查與測試**
-
-Run: `npm run typecheck`
-Expected: 沒有錯誤。
-
-Run: `npm test 2>&1 | tail -5`
-Expected: 全過。
-
-- [ ] **Step 8: 實際看一次 doctor**
-
-```bash
-node --no-warnings src/cli/main.ts doctor 2>&1 | head -12
-```
-
-Expected: 不再有 SwiftBar 與 Übersicht 兩項，其餘每一項都在。
-
-- [ ] **Step 9: Commit**
-
-```bash
-git add -A
-git commit -m "refactor: 拆掉 SwiftBar 選單列的整合"
-```
-
----
-
-### Task 4: 刪掉只服務那兩個看板的支援模組
-
-**Files:**
-- Delete: `src/hook/scan-dir.ts`、`src/hook/scan-dir.test.ts`、`src/hook/defaults.ts`、`src/hook/defaults.test.ts`、`src/hook/test-prefs.ts`
-- Modify: `src/cli/status.ts`、`src/cli/doctor.ts`
-- Modify: `src/cli/doctor.test.ts`（如果它用了 `currentPrefs`）
-
-**Interfaces:**
-- Consumes: Task 2 與 Task 3 之後 `swiftbar.ts` 與 `ubersicht.ts` 已不存在，這三個模組的最後消費者跟著走了
-- Produces: `src/cli/status.ts` 不再 export `currentPrefs`。`runDoctor` 呼叫 `runChecks` 時不再展開它。
-
-**這個 task 的重點**：`defaults.ts` 是唯一一個看起來還有外部消費者的（`src/cli/status.ts` import 了它的 `PrefsIO` 型別）。那個 import 只服務 `currentPrefs()`，而那個函式回的就是 `{ swiftbar: PrefsIO, ubersicht: PrefsIO }` 兩個東西。兩個都沒有讀者之後整包跟著走。
-
-- [ ] **Step 1: 確認消費者只剩要刪的東西**
-
-```bash
 grep -rn "from '.*scan-dir.ts'" src/
 grep -rn "from '.*defaults.ts'" src/
 grep -rn "from '.*test-prefs.ts'" src/
-grep -rn "currentPrefs" src/
 ```
 
-預期：`scan-dir.ts` 沒有輸出（Task 2 與 3 已經刪掉它的消費者）；`defaults.ts` 只被 `status.ts`（型別）與 `test-prefs.ts` 用；`test-prefs.ts` 只被測試檔用；`currentPrefs` 只在 `status.ts` 定義、`doctor.ts` 呼叫。有別的就停下來說明。
+上面那張表以外的消費者出現時停下來，把 status 設成 BLOCKED 並在 concerns 說明。表內的都在這個 task 的範圍裡。
 
-- [ ] **Step 2: 從 status.ts 刪掉 currentPrefs**
+- [ ] **Step 2: 先把要留下的路徑值抄出來**
 
-`src/cli/status.ts` 刪掉 `PrefsIO` 的 import 與整個 `currentPrefs()` 函式（約 145 行起，含它內部那個 `sandboxed` 常數）。
+`uninstallHook` 移除檔案的能力要留著（那是 helm 清掉自己裝過的東西的唯一途徑，Task 3 會讓 `install` 也用它），但它現在依賴四個馬上要被刪掉的東西。打開 `src/hook/swiftbar.ts` 與 `src/hook/ubersicht.ts`、`src/hook/widget.ts`，把這四個值抄成 `src/hook/install.ts` 自己的常數：
 
-- [ ] **Step 3: 從 doctor.ts 拿掉那個展開**
+- `defaultPluginDir(paths)` 的內容（2026-09-03 是 `join(paths.home, 'SwiftBar')`）
+- `PLUGIN_NAME`（`'helm.5s.sh'`）
+- `defaultWidgetDir(paths)` 的內容（`join(paths.home, 'Library', 'Application Support', 'Übersicht', 'widgets')`）
+- `WIDGET_NAME`（`'helm.jsx'`）
 
-`src/cli/doctor.ts` 裡這一行：
+**以你打開檔案看到的為準，不要照抄這裡的值。**
+
+`uninstallHook` 的移除清單裡還有第三條是舊的 SwiftBar 位置（`join(paths.home, 'Library', 'Application Support', 'SwiftBar', PLUGIN_NAME)`），那一條也要留著，早期版本裝在那裡的使用者才清得掉。
+
+- [ ] **Step 3: 從 health.ts 拿掉兩項檢查與它們的支援**
+
+刪掉：`swiftbar.ts`、`ubersicht.ts`、`widget.ts`、`app-present.ts` 的 import；`SWIFTBAR_APP`、`UBERSICHT_APP`、`SWIFTBAR_BUNDLE`、`UBERSICHT_BUNDLE` 四個常數；`swiftbar()` 與 `ubersicht()` 兩個檢查函式；`runChecks` 回傳陣列裡呼叫它們的那兩段；`CheckDeps` 裡的 `swiftbar`、`swiftbarInstalled`、`swiftbarRunning`、`ubersicht`、`ubersichtInstalled`、`ubersichtRunning` 六個欄位；`appRunning()` 與 `APP_PROCESS_PATTERNS`；以及「執行路徑」檢查裡 plugin 與 widget 的那兩條（hook 與 wrapper 留著）。
+
+`APP_PROCESS_PATTERNS` 是 export 的，刪之前 grep 一次確認沒有別人用。它的註解解釋了 Übersicht 名稱的 NFD 與 NFC 問題，那段理由跟著走。
+
+- [ ] **Step 4: 從 install.ts 拿掉兩段安裝**
+
+刪掉：`swiftbar.ts`、`ubersicht.ts`、`widget.ts`、`app-present.ts`、`scan-dir.ts` 的 import；`InstallDeps` 裡的 `swiftbar`、`swiftbarInstalled`、`ubersicht`、`ubersichtInstalled`；`installPlugin` 與 `installWidget` 兩個函式；呼叫它們的 `isolate('SwiftBar', ...)` 與 `isolate('Übersicht', ...)` 兩行；`uninstallHook` 裡的 `releasePluginDir` 與 `releaseWidgetDir` 呼叫（那是釋放 adopt 過的目錄，隨整合一起走）。
+
+**`uninstallHook` 移除那三個檔案路徑的邏輯留著**，改用 Step 2 抄下來的常數。
+
+- [ ] **Step 5: 從 status.ts 刪掉 currentPrefs**
+
+`src/cli/status.ts` 刪掉 `PrefsIO` 與 `defaultUbersichtDeps` 的 import，以及整個 `currentPrefs()` 函式（含它內部那個 `sandboxed` 常數）。
+
+- [ ] **Step 6: 從 doctor.ts 拿掉那個展開**
+
+`src/cli/doctor.ts` 這一行：
 
 ```ts
   const checks = runChecks(paths, board, { ...currentPrefs(), ...deps })
@@ -311,45 +208,62 @@ grep -rn "currentPrefs" src/
   const checks = runChecks(paths, board, deps)
 ```
 
-`currentPrefs` 的 import 一併拿掉。**注意這個檔案開頭那段註解**解釋了 `deps` 存在的理由（測試不碰真實的偏好資料庫，曾經有一次真的把 fixture 的 plugin 蓋掉了工作中的那個）。那段理由現在只剩一半成立，改寫成仍然正確的說法，不要整段刪掉。
+`currentPrefs` 的 import 一併拿掉。**這個檔案開頭那段註解**解釋了 `deps` 存在的理由（測試不碰真實的偏好資料庫，曾經有一次真的把 fixture 的 plugin 蓋掉了工作中的那個）。那段理由現在只剩一半成立，改寫成仍然正確的說法，不要整段刪掉。
 
-- [ ] **Step 4: 刪掉五個檔案**
+- [ ] **Step 7: 刪掉十四個檔案**
 
 ```bash
-rm src/hook/scan-dir.ts src/hook/scan-dir.test.ts src/hook/defaults.ts src/hook/defaults.test.ts src/hook/test-prefs.ts
+rm src/hook/widget.ts src/hook/widget.test.ts \
+   src/hook/ubersicht.ts src/hook/ubersicht.test.ts \
+   src/hook/swiftbar.ts src/hook/swiftbar.test.ts \
+   src/render/swiftbar.ts src/render/swiftbar.test.ts \
+   src/hook/app-present.ts \
+   src/hook/scan-dir.ts src/hook/scan-dir.test.ts \
+   src/hook/defaults.ts src/hook/defaults.test.ts \
+   src/hook/test-prefs.ts
 ```
 
-`test-prefs.ts` 沒有自己的測試檔。
+`app-present.ts` 與 `test-prefs.ts` 沒有自己的測試檔。
 
-- [ ] **Step 5: 清掉測試裡殘留的 import**
+- [ ] **Step 8: 清掉測試裡的引用**
 
-`src/hook/health.test.ts` 從 `test-prefs.ts` import 了 `fakePrefs`、`NO_PREFS`、`unreadablePrefs`。Task 2 與 Task 3 應該已經拿掉了用到它們的地方，這一步把 import 本身也刪掉。其他測試檔如果還 import 它，同樣處理。
+- `src/faces.test.ts`：拿掉 `buildWidget` 的 import 與每一處用到它的斷言。**保留這個檔案與它開頭那段關於三個真實 bug 的註解**，把描述改成現在實際比對的那幾個面。加上前面說的兩筆（刪掉沒有呼叫端的 `sessions` 輔助、改寫那句失去前指對象的註解）。
+- `src/hook/referenced.test.ts`：刪掉 `buildWidget` 的 import 與那條「從 widget 抽出 command 裡的路徑」的測試。`referencedPaths` 其餘的測試留著，**`referenced.ts` 本身不能刪**。
+- `src/hook/health.test.ts`：`checksOf` 輔助預設注入的六個看板欄位拿掉，兩項檢查各自的測試整條刪掉，`test-prefs.ts` 的 import 也拿掉。
+- `src/cli/install.test.ts`、`src/cli/doctor.test.ts`：對應的注入與斷言同樣處理。
 
-- [ ] **Step 6: 型別檢查與測試**
+- [ ] **Step 9: 型別檢查**
 
 Run: `npm run typecheck`
-Expected: 沒有錯誤。
+Expected: 沒有錯誤。這是這個 task 最重要的一步：刪過頭只有 tsc 抓得到。
+
+- [ ] **Step 10: 測試**
 
 Run: `npm test 2>&1 | tail -5`
-Expected: 全過，測試數應該已經落在 1150 到 1250 之間。
+Expected: 全過（你的沙箱會有幾十條因為 ps、TCP listen、defaults 而失敗的，那些照實回報）。測試數應該落在 1150 到 1250。
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 11: 實際看一次 doctor**
 
 ```bash
-git add -A
-git commit -m "refactor: 刪掉只服務那兩個看板的支援模組"
+node --no-warnings src/cli/main.ts doctor 2>&1 | head -12
 ```
+
+Expected: 不再有 SwiftBar 與 Übersicht 兩項，其餘每一項都在。你的沙箱可能讓某些檢查失敗，那不影響這一步要看的東西（那兩項在不在）。
+
+- [ ] **Step 12: Commit**
+
+不要 commit，由交辦的人處理。
 
 ---
 
-### Task 5: install 清掉自己裝過的 plugin 與 widget
+### Task 3: install 清掉自己裝過的 plugin 與 widget
 
 **Files:**
 - Modify: `src/hook/install.ts`
 - Test: `src/cli/install.test.ts`
 
 **Interfaces:**
-- Consumes: Task 2 與 Task 3 留下的路徑常數（widget 的目錄與檔名、plugin 的兩個目錄與檔名）
+- Consumes: Task 2 內聯下來的路徑常數（widget 的目錄與檔名、plugin 的兩個目錄與檔名）
 - Produces: 無新的對外介面
 
 **這個 task 為什麼存在**：install 裝過兩個檔案在使用者機器上（SwiftBar 的 `helm.5s.sh`、Übersicht 的 `helm.jsx`）。程式碼刪掉之後它們變成孤兒，而那個 plugin 的內容是去跑 `helm menu`，那個指令現在不存在。哪天 SwiftBar 被打開，使用者會看到一個沒有來源可查的錯誤。
@@ -410,7 +324,7 @@ Expected: FAIL，那兩個檔案還在。
 
 在 `src/hook/install.ts` 加一個函式，在 `installHook` 的流程裡呼叫（放在其他 `isolate(...)` 呼叫附近，用同樣的 `isolate` 包起來，這樣它出錯不會讓整個 install 失敗）。
 
-要處理的路徑就是 `uninstallHook` 那份清單裡的三條（Task 2 與 Task 3 已經把它們內聯成常數）：SwiftBar 的預設目錄、SwiftBar 的舊位置、Übersicht 的 widgets 目錄。
+要處理的路徑就是 `uninstallHook` 那份清單裡的三條（Task 2 已經把它們內聯成常數）：SwiftBar 的預設目錄、SwiftBar 的舊位置、Übersicht 的 widgets 目錄。
 
 判斷「是不是 helm 裝的」用這個檔案既有的雜湊標記機制：`HASH_LABEL` 是 `'helm-content'`，讀它的正則在約 75 行。**動手前打開那一段確認函式名與它接受的參數**，直接用既有的那個，不要自己寫第二份比對。
 
@@ -435,14 +349,14 @@ git commit -m "feat: install 清掉自己裝過的 plugin 與 widget"
 
 ---
 
-### Task 6: 註解、殘留檢查與輸出比對
+### Task 4: 註解、殘留檢查與輸出比對
 
 **Files:**
 - Modify: `src/remote/spawn.ts`、`src/adapters/registry.ts`、`src/projects/filter-origin.ts`、`src/adapters/codex/processes.ts`、`src/cli/open.ts`
 - Modify: 任何 Step 2 的 grep 找出來、還提到那兩個 app 的地方
 
 **Interfaces:**
-- Consumes: 前五個 task 的成果
+- Consumes: 前三個 task 的成果
 - Produces: 無
 
 **這個 task 的重點**：`src/remote/spawn.ts` 的註解說 `TOOL_DIRS` 與 `detached` 是為了「看板跑在 SwiftBar 與 Übersicht 底下，launchd 給的 PATH 只有四個目錄」。**那個機制不能動**：`helm serve` 也跑在 LaunchAgent 底下，同樣的限制還在。只改理由，不改程式碼。
