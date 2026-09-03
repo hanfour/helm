@@ -457,18 +457,21 @@ export function uninstallHook(paths: HelmPaths, deps: InstallDeps): InstallRepor
   }
 
   removeLegacyBoards(paths, steps, warnings)
-  for (const path of [wrapperPath(paths), join(paths.helmHome, 'run-helm.sh')]) {
-    if (isStampedUnmodified(path)) {
-      rmSync(path, { force: true })
-      steps.push(`已移除 ${path}`)
-      continue
-    }
+  for (const path of [
+    wrapperPath(paths),
+    // Only written when somebody else's `helm` occupies ~/.local/bin, but it
+    // is helm's file either way and uninstall must not leave it behind.
+    join(paths.helmHome, 'run-helm.sh'),
+  ]) {
+    if (!isOurScript(path)) continue
     // Written by helm, then edited by the user. Deleting it would throw away
     // work helm's own file header invited them to do.
-    const file = readStampedFile(path)
-    if (file !== null && file.stamp !== null && isOurScript(path)) {
+    if (!isUnmodified(path)) {
       warnings.push(`${path} 你改過了，保留未刪。不需要的話請自行刪除。`)
+      continue
     }
+    rmSync(path, { force: true })
+    steps.push(`已移除 ${path}`)
   }
 
   // live/ and cache.json stay. They are the user's own history, and deleting

@@ -228,6 +228,17 @@ test('uninstall 刪得掉自己寫的 wrapper', () => {
   assert.equal(existsSync(wrapper), false)
 })
 
+test('uninstall 會移除舊版未帶內容雜湊的 wrapper，並且回報出來', () => {
+  const h = home({})
+  const wrapper = join(h, '.local', 'bin', 'helm')
+  mkdirSync(dirname(wrapper), { recursive: true })
+  writeFileSync(wrapper, '#!/bin/sh\n# HELM_LIVE_MARKER\n')
+
+  const report = uninstallHook(resolvePaths({ home: h }), DEPS)
+  assert.equal(existsSync(wrapper), false)
+  assert.ok(report.steps.some((step) => step.includes(`已移除 ${wrapper}`)), report.steps.join('\n'))
+})
+
 test('頂層不是物件的 settings.json 被拒絕，不是被取代', () => {
   // readSettings 花了整段註解說明「絕不退化成空物件再寫回去」，但 JSON.parse
   // 成功而值是陣列/字串/數字時，asRecord 就回 {} 然後照寫。
