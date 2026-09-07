@@ -85,7 +85,7 @@ interface StatusInput {
 }
 ```
 
-`SessionState` 跟補完 `idleSince` 之後的 `FleetSession` 都會自動滿足這個介面（TypeScript 的結構化型別，不需要顯式實作）。P3b 那一端（`helm status` 或任何跑在 TypeScript 裡的合併層）直接 `import { statusOf, aggregateStatus }`，用自己的時鐘現算，零複製。
+`SessionState` 跟補完 `idleSince` 之後的 `FleetSession` 都會自動滿足這個介面（TypeScript 的結構化型別，不需要顯式實作）。P3b 那一端（`helm status` 或任何跑在 TypeScript 裡的合併層）直接 `import { statusOf, aggregateStatus }`，不必手抄第二份。傳進去的 `nowMs` 照 §4 的公式算，不是 `Date.now()`。
 
 這個窄化本身不動 `statusOf`／`aggregateStatus` 的行為，只是把參數型別從一個具體型別換成一個它們本來就只用到那三個欄位的結構介面。
 

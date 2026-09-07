@@ -18,7 +18,12 @@ export interface FleetSession {
    *
    * 傳絕對時間戳而不是算好的 done／idle，是因為 peer 資料會被快取（P2 的
    * stale-while-revalidate），算好的離散值在快取撐住的那段時間裡可能已經
-   * 過期，而收到的那一端看不出來。時間戳讓消費端用自己當下的時鐘現算。
+   * 過期，而收到的那一端看不出來。
+   *
+   * 這是寫它那台機器的牆鐘。消費端不能拿自己的 `Date.now()` 去減，那是跨
+   * 兩台鐘相減，P2 §3.4 明文禁止。要傳的「現在」是
+   * `payload.generatedAt + machine.ageMs`，理由見
+   * `docs/superpowers/specs/2026-09-07-fleet-idle-since-design.md` §4。
    */
   idleSince: number | null
   live: { toolName: string; summary: string; ts: number } | null

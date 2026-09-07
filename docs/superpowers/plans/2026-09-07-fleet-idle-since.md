@@ -136,7 +136,12 @@ export interface FleetSession {
    *
    * 傳絕對時間戳而不是算好的 done／idle，是因為 peer 資料會被快取（P2 的
    * stale-while-revalidate），算好的離散值在快取撐住的那段時間裡可能已經
-   * 過期，而收到的那一端看不出來。時間戳讓消費端用自己當下的時鐘現算。
+   * 過期，而收到的那一端看不出來。
+   *
+   * 這是寫它那台機器的牆鐘。消費端不能拿自己的 `Date.now()` 去減，那是跨
+   * 兩台鐘相減，P2 §3.4 明文禁止。要傳的「現在」是
+   * `payload.generatedAt + machine.ageMs`，理由見
+   * `docs/superpowers/specs/2026-09-07-fleet-idle-since-design.md` §4。
    */
   idleSince: number | null
   live: { toolName: string; summary: string; ts: number } | null
@@ -307,7 +312,7 @@ npm run typecheck
 HELM_NO_REAL_PREFS=1 node --test src/serve/payload.test.ts src/session-status.test.ts
 ```
 
-預期：typecheck exit 0，兩個測試檔全綠。三個 production 呼叫端（`src/render/table.ts` 第 169、177、246 行，`src/render/sessions.ts` 第 36 行，`src/cli/open.ts` 第 106 行）傳的都是 `SessionState`，結構化滿足 `StatusInput`，不用改。
+預期：typecheck exit 0，兩個測試檔全綠。四個 production 呼叫端（`src/render/table.ts` 第 169、177、246 行，`src/render/sessions.ts` 第 36 行，`src/cli/open.ts` 第 106 行）傳的都是 `SessionState`，結構化滿足 `StatusInput`，不用改。
 
 - [ ] **Step 5: 跑全部測試確認行為沒變**
 
@@ -347,7 +352,7 @@ FleetSession 把同一個概念叫 confidence，欄位名不同。"
 規格 §11 的四條判準對應：
 
 1. 第 1 條由 Task 1 完成
-2. 第 2 條由 Task 2 完成。**規格把呼叫端數字寫錯了**：它說兩個（`render/table.ts`、`render/sessions.ts`），實際有三個，漏了 `src/cli/open.ts:106`。三個都不用改，結論不變，但實作完成後要把規格 §11.2 的數字改成三個並補上第三個檔名
+2. 第 2 條由 Task 2 完成。**規格把呼叫端數字寫錯了**：它說兩個（`render/table.ts`、`render/sessions.ts`），實際有四個，另外三個是 `src/cli/open.ts`、`src/projects/group.ts`，四個都不用改，結論不變。規格 §11.2 已經在最終審查後改成四個
 3. 第 3 條由 Task 2 Step 6 驗證
 4. 第 4 條是給 P3b 與 P3c 動工時讀的，這次不做
 
