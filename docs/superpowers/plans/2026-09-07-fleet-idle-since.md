@@ -315,7 +315,7 @@ HELM_NO_REAL_PREFS=1 node --test src/serve/payload.test.ts src/session-status.te
 npm test 2>&1 | tail -8
 ```
 
-預期：全綠。這次改的是型別不是行為，`src/session-status.test.ts` 那 20 條既有測試全部應該原樣通過，任何一條變紅都代表改到了不該改的東西。
+預期：全綠。這次改的是型別不是行為，`src/session-status.test.ts` 那 27 條既有測試全部應該原樣通過，任何一條變紅都代表改到了不該改的東西。
 
 - [ ] **Step 6: 跑完整檢查**
 

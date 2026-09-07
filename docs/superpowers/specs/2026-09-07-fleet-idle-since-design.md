@@ -110,6 +110,6 @@ idleSince: z.number().nullable().catch(null),
 ## 11. 完成的判準
 
 1. `FleetSession` 有 `idleSince`，`toPayload()` 搬過去，`FleetPayloadSchema` 驗證通過且相容舊格式
-2. `statusOf()` 與 `aggregateStatus()` 的參數型別窄化成結構介面，`npm run typecheck` 通過，兩個既有呼叫端（`render/table.ts`、`render/sessions.ts`）不用改
+2. `statusOf()` 與 `aggregateStatus()` 的參數型別窄化成結構介面，`npm run typecheck` 通過，三個既有呼叫端（`render/table.ts`、`render/sessions.ts`、`cli/open.ts`）不用改
 3. `npm run check` 全綠
 4. 這份規格本身：P3b 動工前讀過 §5，P3c 動工前讀過 §6 與 §7，不用重新推導
