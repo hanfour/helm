@@ -46,8 +46,9 @@ export function statusOf(s: StatusInput, nowMs: number): StatusKey {
   // 值（Claude Code 已經有第三個值 shell）都落在這裡。
   if (s.nativeStatus !== 'idle' || s.idleSince === null) return 'idle'
   const age = nowMs - s.idleSince
-  // 負數的意思是 helm 的時間軸壞了。這時候唯一誠實的輸出是不做正面宣告，
-  // 方向與 decideCodexLifecycle 的 Math.max(0, …) 一致。
+  // 負數有兩種來源：本機的時間軸壞了，或者（peer 的 session）對方的鐘走在
+  // 前面。後者是正常情況，不是故障。兩種的正確輸出都是不做正面宣告，方向
+  // 與 decideCodexLifecycle 的 Math.max(0, …) 一致。
   return age >= 0 && age < DONE_WINDOW_MS ? 'done' : 'idle'
 }
 

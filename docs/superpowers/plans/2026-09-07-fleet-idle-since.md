@@ -27,7 +27,7 @@
 | `src/serve/payload.ts` | `FleetSession` 加 `idleSince` 欄位、`toPayload` 搬過去、`SessionSchema` 加一行 |
 | `src/serve/payload.test.ts` | 搬運的正確性、schema 的舊版相容、`StatusInput` 的結構契約 |
 | `src/session-status.ts` | 新增 `StatusInput` 介面，`statusOf` 與 `aggregateStatus` 改吃它 |
-| `src/session-status.test.ts` | 窄化之後既有行為不變的回歸測試 |
+| `src/session-status.test.ts` | 不修改。窄化之後靠它的 27 條既有測試證明行為沒變 |
 
 不用改的（已逐一確認）：`src/serve/merge.ts` 傳的是 `FleetPayload` 的參考，不重建 session 物件；`src/serve/page.ts` 沒有任何型別引用 `FleetSession`；`src/serve/merge.test.ts`、`src/serve/peer-cache.test.ts`、`src/cli/peer.test.ts` 三處手寫的 `FleetPayload` 都用 `projects: []`，沒有 `FleetSession` 字面值。
 

@@ -8,7 +8,7 @@
 
 ## 1. 問題
 
-`FleetPayload` 當初設計成「頁面要顯示的東西」，刻意不帶 `cwd` 與 `pid`（P2 規格 §7 有寫理由）。但同一份精簡也把 `idleSince` 一起拿掉了，而 `statusOf()`（`src/session-status.ts:19`）判斷一個 session 是不是「跑完了」，靠的正是這個欄位：
+`FleetPayload` 當初設計成「頁面要顯示的東西」，刻意不帶 `cwd` 與 `pid`（P2 規格 §7 有寫理由）。但同一份精簡也把 `idleSince` 一起拿掉了，而 `statusOf()`（`src/session-status.ts:32`）判斷一個 session 是不是「跑完了」，靠的正是這個欄位：
 
 ```ts
 if (s.nativeStatus !== 'idle' || s.idleSince === null) return 'idle'
@@ -42,19 +42,40 @@ idleSince: number | null
 
 跟 `src/types.ts:54` 的 `SessionState.idleSince` 同型：絕對時間戳，不是「已經閒置多久」這種算好的差值。`toPayload()` 多搬一個欄位過去，跟現有那九個欄位待遇相同：只搬不算。
 
-**不加 `aggregateStatus`。** 它是 `PRIORITY.find(k => keys.has(k))`（`src/session-status.ts:52`）這種對一組 `StatusKey` 取優先序的一行邏輯，任何拿到 session 陣列的消費端都能自己算。傳一個算好的值反而會製造第二個「這個值是哪個時間點算的」問題，理由見 §4。
+**不加 `aggregateStatus`。** 它是 `PRIORITY.find(k => keys.has(k))`（`src/session-status.ts:63`）這種對一組 `StatusKey` 取優先序的一行邏輯，任何拿到 session 陣列的消費端都能自己算。傳一個算好的值反而會製造第二個「這個值是哪個時間點算的」問題，理由見 §4。
 
 **不加 `path`。** 稽核原本以為 `renderTable` 需要它，查證後發現 `renderTable`（`src/render/table.ts`）沒有用到 `.path`。`ProjectView.path` 的三個既有用途（檢查本機目錄還在不在、比對本機偏好設定、`helm open` 用路徑消歧義，都在 `src/projects/resolve.ts`、`src/projects/group.ts:57-62`）全部是本機檔案系統的概念，對另一台機器的專案沒有意義，而且 P2 的頁面已經按機器分組顯示，每台機器自成一節（`2026-09-01-helm-peers-design.md` §4），同名專案不需要靠路徑分辨。
 
-## 4. 為什麼傳原始時間戳，不傳算好的狀態
+## 4. 為什麼傳原始時間戳，以及消費端要拿什麼當「現在」
 
-peer 資料會被快取（P2 的 stale-while-revalidate，10 到 60 秒的門檻，`src/serve/merge.ts`）。如果傳的是「當下算好的 done／idle」，快取撐住的那段時間裡真正的狀態可能已經翻過去了，消費端拿著一個過期的離散值，自己看不出來已經過期。
+傳原始時間戳而不是算好的 done／idle，理由是 peer 資料會被快取（P2 的 stale-while-revalidate，10 到 60 秒的門檻，`src/serve/merge.ts`）。算好的離散值在快取撐住的那段時間裡可能已經翻過去，而收到的那一端看不出來。
 
-這跟 P2 已經解決過的問題是同一條原則：不傳算好的年齡，傳原始時間戳讓消費端用自己當下的時鐘現算（`2026-09-01-helm-peers-design.md` §3.4）。原始的 `idleSince` 讓消費端不管什麼時候讀，都能算出當下正確的答案；算好的 `status` 或 `aggregateStatus` 做不到這件事。
+但傳時間戳之後有第二個問題，這份規格的初稿沒有處理：`idleSince` 是寫它的那台機器的牆鐘，如果消費端直接用自己的 `Date.now()` 去減，那是拿兩台機器的鐘相減。P2 §3.4 明文禁止這件事：「整條路上不採信 mac-mini 的時鐘，也不採信手機的牆鐘」，而 P2 §13 也把「兩台時鐘差很多時 doctor 印的值會看起來很怪」列為已知限制，前提就是那個值不參與計算。
+
+**消費端要傳的「現在」是每台機器各自的有效時刻，不是 `Date.now()`：**
+
+```
+nowMs = machine.payload.generatedAt + machine.ageMs
+```
+
+`statusOf` 內部算的 `nowMs - idleSince` 就展開成：
+
+```
+(generatedAt - idleSince)   兩個值都出自那台機器自己的鐘
++ ageMs                     h4 的鐘量的（P2 §3.4 定的算法）
+```
+
+兩段各自單一時鐘，沒有跨機器相減。`MergedMachine` 已經同時帶著 `payload.generatedAt` 與 `ageMs`（P2 §7），需要的值都在手上。
+
+本機那一組自動退化成現行行為，不需要特例分支：`merge.ts:94` 給 self 的 `ageMs` 是 0，而 self 的 `generatedAt` 就是這次請求的時刻，所以算出來就是 `now - idleSince`。
+
+手機頁面再往上加一段瀏覽器的單調計時（`performance.now() - receivedAt`），與 `page.ts` 現在畫年齡的做法同一條路。
+
+**`statusOf` 本身不用改**，要改的只是呼叫端傳什麼進去。P3b 與 P3c 接線時照這個公式傳。
 
 ## 5. TypeScript 消費端：重用，不複製
 
-`statusOf()` 與 `aggregateStatus()`（`src/session-status.ts:19`、`:52`）現在的參數型別釘死在 `SessionState`。要窄化成一個結構介面：
+`statusOf()` 與 `aggregateStatus()`（`src/session-status.ts:32`、`:66`）現在的參數型別釘死在 `SessionState`。要窄化成一個結構介面：
 
 ```ts
 interface StatusInput {
@@ -68,6 +89,21 @@ interface StatusInput {
 
 這個窄化本身不動 `statusOf`／`aggregateStatus` 的行為，只是把參數型別從一個具體型別換成一個它們本來就只用到那三個欄位的結構介面。
 
+**「零複製」只涵蓋 `statusOf` 與 `aggregateStatus` 這兩個函式，不涵蓋整條標籤路徑。** 終端機畫一個 session 還用到兩樣東西，兩樣都讀 `lifecycleConfidence`：
+
+- `isUnearnedClaim(s)`（`src/session-status.ts`）：低信心的 `ended_clean` 要印「沒有動靜」而不是「已結束」，因為後者是 helm 沒有掙得的宣稱。這個函式的註解自己寫著「每一張畫標籤的臉都得問這一句，放在這裡就是為了不讓第三張臉忘記」
+- `render/sessions.ts` 與 `render/table.ts` 裡直接讀 `lifecycleConfidence` 決定要不要加 `?` 後綴與變淡的地方
+
+`toPayload` 把這個欄位改名成 `confidence`（`payload.ts`），所以 `FleetSession` 餵不進去，而且**這不是窄化型別能解決的，是欄位名不同**。
+
+P3b 接線時要在單一位置把 `FleetSession` 轉成這兩者吃得下的形狀：
+
+```ts
+{ lifecycle: s.lifecycle, lifecycleConfidence: s.confidence }
+```
+
+轉換只做這一次，不要在每個呼叫點各寫一次，也不要為了繞過它而讓 peer 的 session 跳過 `isUnearnedClaim` 的判斷。跳過的後果是 mac-mini 上一個低信心的 `ended_clean` session 在 h4 的終端機上印出「已結束」，那正是這個專案設計 `isUnearnedClaim` 要防的事。
+
 ## 6. 瀏覽器端：要複製，但範圍窄，而且必須有交叉比對測試
 
 `PAGE_SCRIPT`（`src/serve/page.ts` 裡當成字串內嵌的那段 JS）跑在瀏覽器裡，import 不進 TypeScript 模組。
@@ -80,21 +116,36 @@ interface StatusInput {
 
 P3c 動工時，這條交叉比對測試同時補上 §6 提到的既有缺口（`lifecycle` 那部分的複製也一起釘住），不要只測這次新加的三個分支。
 
-## 7. 已知限制：`HELM_NO_DONE` 搆不到手機頁面
+## 7. 已知限制：`HELM_NO_DONE` 的作用範圍在跨機器之後沒有定義
 
-`HELM_NO_DONE` 是讀伺服器那台機器的環境變數（`src/session-status.ts:23-31` 那段回退開關的說明）。手機的 done／idle 判斷發生在瀏覽器裡（§6 決定的方向），瀏覽器讀不到伺服器的環境變數。
+`HELM_NO_DONE` 是讀伺服器那台機器的環境變數（`src/session-status.ts:36-43` 那段回退開關的說明）。手機的 done／idle 判斷發生在瀏覽器裡（§6 決定的方向），瀏覽器讀不到伺服器的環境變數。
 
 真要接起來，`/api/fleet` 得多傳一個布林值反映「這台現在有沒有開回退」，不能傳環境變數本身。**這次不解決**，先寫下來，免得哪天有人在生產環境設了 `HELM_NO_DONE=1` 卻發現手機頁面沒有跟著退回，被當成一個新發現的 bug 重新調查一次。
 
+終端機那半段有同樣的問題，而且方向相反。`statusOf` 讀的是跑它的那個行程的環境變數，所以跨機器之後：
+
+| 情況 | 實際行為 |
+|---|---|
+| h4 設了、mac-mini 沒設 | h4 的 `helm status` 對 mac-mini 的 session 也一律回 `idle`。一台的開關管到了另一台的資料 |
+| mac-mini 設了、h4 沒設 | 完全沒有效果。`toPayload` 不呼叫 `statusOf`，送出去的是原始 `idleSince`，h4 照自己的判斷算 |
+
+哪一個對，取決於這個開關是「這張臉不要說跑完了」（viewer-scoped）還是「這台機器的 done 判定不可信」（producer-scoped）。`session-status.ts` 的註解寫「上線後若發現『跑完了』誤判率高就退回舊行為」，講的是判定品質，那是 producer 的性質；上面提的修法（`/api/fleet` 多傳一個布林值反映「這台」有沒有開回退）也預設 producer-scoped。
+
+**這次不做這個決定**，但 P3b 接線時會在沒有決定過的情況下繼承 viewer-scoped。要嘛那時候有意識地確認 viewer-scoped 是想要的，要嘛照 producer-scoped 補那個布林值。
+
 ## 8. Schema 與相容性
 
-`FleetPayloadSchema` 的 `SessionSchema`（`src/serve/payload.ts:95-109`）比照現有欄位的規矩加一行：
+`FleetPayloadSchema` 的 `SessionSchema`（`src/serve/payload.ts:104-119`）比照現有欄位的規矩加一行：
 
 ```ts
 idleSince: z.number().nullable().catch(null),
 ```
 
 跟 `nativeStatus`、`live`、`taskStatus` 那幾個欄位同一個模式：舊版 helm 的機器沒有這個欄位時，新版讀到的是 `null`，不會整份拒絕（P2 規格 §8 定的相容策略）。
+
+升級的空窗期會有一個看得見的降級：舊版 peer 沒有這個欄位，落地是 `null`，而 `statusOf` 對 `idleSince === null` 一律回 `idle`。所以對方機器上真的剛跑完的 session，在新版機器的畫面上會顯示成「等輸入」而不是「跑完了」，那個專案在 `PRIORITY` 的排序也會從 `done` 掉到 `idle` 而往後排。
+
+方向是少報不是多報，與「所有不知道都滑出 done」這條 invariant 一致，而且對那台機器來說就是現況（它今天根本畫不出 done）。對方升級後自己會好。寫在這裡的理由跟 §7 一樣：免得空窗期有人把它當成新 bug 查一輪。
 
 ## 9. 隱私
 
@@ -110,6 +161,6 @@ idleSince: z.number().nullable().catch(null),
 ## 11. 完成的判準
 
 1. `FleetSession` 有 `idleSince`，`toPayload()` 搬過去，`FleetPayloadSchema` 驗證通過且相容舊格式
-2. `statusOf()` 與 `aggregateStatus()` 的參數型別窄化成結構介面，`npm run typecheck` 通過，三個既有呼叫端（`render/table.ts`、`render/sessions.ts`、`cli/open.ts`）不用改
+2. `statusOf()` 與 `aggregateStatus()` 的參數型別窄化成結構介面，`npm run typecheck` 通過，四個既有呼叫端（`render/table.ts`、`render/sessions.ts`、`cli/open.ts`、`projects/group.ts`）不用改
 3. `npm run check` 全綠
 4. 這份規格本身：P3b 動工前讀過 §5，P3c 動工前讀過 §6 與 §7，不用重新推導
