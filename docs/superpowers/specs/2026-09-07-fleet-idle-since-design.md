@@ -1,7 +1,7 @@
 # fleet payload 補上 idleSince — 設計
 
 **日期**：2026-09-07
-**狀態**：設計待核可
+**狀態**：設計已核可，待實作計畫
 **關聯**：2026-09-01-helm-peers-design.md（`FleetPayload` 的原始設計）、2026-09-07-project-planning-audit.md（發現這個落差的稽核 §6、§7）
 
 ---
