@@ -1,6 +1,19 @@
-import type { SessionState } from './types.ts'
+import type { Lifecycle, NativeStatus, SessionState } from './types.ts'
 
 export type StatusKey = 'busy' | 'idle' | 'done' | 'ended' | 'crashed'
+
+/**
+ * `statusOf` 真正需要的三個欄位。
+ *
+ * 不用 `SessionState` 是為了讓 `FleetSession`（另一台機器回報的形狀，沒有
+ * cwd 與 pid）也能餵進同一組函式。判斷邏輯只有這一份，跨機器與本機共用，
+ * 不必手抄第二份。`SessionState` 與 `FleetSession` 都結構化地滿足它。
+ */
+export interface StatusInput {
+  lifecycle: Lifecycle
+  nativeStatus: NativeStatus | null
+  idleSince: number | null
+}
 
 /**
  * 「剛跑完」還算剛剛的時間長度。
@@ -16,7 +29,7 @@ export const DONE_WINDOW_MS = 1_800_000
  * Spec 11.1。`done` 是這五個值裡唯一一個正面宣告，所以它的預設值跟其他四個
  * 相反：所有「不知道」都滑出 `done`。三個防護寫在這裡而不是註解裡。
  */
-export function statusOf(s: SessionState, nowMs: number): StatusKey {
+export function statusOf(s: StatusInput, nowMs: number): StatusKey {
   if (s.lifecycle === 'crashed') return 'crashed'
   if (s.lifecycle === 'ended_clean') return 'ended'
   if (s.nativeStatus === 'busy') return 'busy'
@@ -50,7 +63,7 @@ const PRIORITY: readonly StatusKey[] = ['crashed', 'done', 'busy', 'idle']
 
 /** Null means every session here has ended: no dot at all, not a grey one. */
 export function aggregateStatus(
-  sessions: readonly SessionState[],
+  sessions: readonly StatusInput[],
   nowMs: number,
 ): StatusKey | null {
   const keys = new Set(sessions.map((s) => statusOf(s, nowMs)))

@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { z } from 'zod'
-import { toPayload, FleetPayloadSchema, type FleetPayload } from './payload.ts'
+import { toPayload, FleetPayloadSchema, type FleetPayload, type FleetSession } from './payload.ts'
+import type { StatusInput } from '../session-status.ts'
 import type { Board } from '../board.ts'
 import type { SessionState } from '../types.ts'
 import type { PrefsHealth } from '../projects/prefs.ts'
@@ -212,4 +213,13 @@ test('舊版 peer 少了 idleSince 時給 null，不是整份拒絕', () => {
   const parsed = FleetPayloadSchema.safeParse(old)
   assert.ok(parsed.success)
   assert.equal(parsed.data.projects[0]?.sessions[0]?.idleSince, null)
+})
+
+test('SessionState 與 FleetSession 都滿足 StatusInput', () => {
+  // 型別層級的契約。哪天有人改了其中一邊的欄位名而另一邊沒跟上，
+  // npm run typecheck 會在這裡失敗，而不是等 P3b 接線時才發現。
+  // 兩個方向都要：少一邊的話那一邊的漂移就沒有人守。
+  const fromSession: StatusInput = {} as SessionState
+  const fromFleet: StatusInput = {} as FleetSession
+  assert.ok(fromSession !== undefined || fromFleet !== undefined)
 })
