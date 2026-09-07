@@ -94,6 +94,30 @@ test('nativeStatus 與信心度原樣搬過來', () => {
   assert.equal(s?.confidence, 'low')
 })
 
+test('idleSince 原樣搬過來，不重新判定', () => {
+  // 手機頁面與終端機都靠這個值算「跑完了」。P2 當初做精簡時把它一起拿掉，
+  // 結果頁面在資料層面就無法還原 done 狀態。
+  const p = toPayload(board({
+    projects: [{
+      path: '/Users/someone/work/proj',
+      name: 'proj',
+      pinned: false,
+      lastActivityMs: 2_500,
+      aggregateStatus: 'idle',
+      sessionCount: 1,
+      sessions: [session({ nativeStatus: 'idle', idleSince: 1_234 })],
+    }],
+  }), 'H4', 0)
+  assert.equal(p.projects[0]?.sessions[0]?.idleSince, 1_234)
+})
+
+test('沒有 idleSince 時是 null，不是 0 也不是 undefined', () => {
+  // 0 是合法的時間戳，undefined 會讓 JSON.stringify 整個欄位消失，
+  // 兩者都會讓收到的那一端把「不知道」誤讀成別的意思。
+  const p = toPayload(board(), 'H4', 0)
+  assert.equal(p.projects[0]?.sessions[0]?.idleSince, null)
+})
+
 test('不外送本機路徑與 pid', () => {
   const s = toPayload(board(), 'H4', 0).projects[0]?.sessions[0] as unknown as Record<string, unknown>
   for (const key of ['cwd', 'pid', 'transcriptPath', 'procStart', 'transcriptMtimeMs']) {
@@ -155,4 +179,37 @@ test('schema 與手寫的介面沒有走岔', () => {
   const fromSchema: FleetPayload = {} as z.infer<typeof FleetPayloadSchema>
   const health: z.infer<typeof FleetPayloadSchema>['prefsHealth'] = {} as PrefsHealth
   assert.ok(fromSchema !== undefined || health !== undefined)
+})
+
+test('舊版 peer 少了 idleSince 時給 null，不是整份拒絕', () => {
+  // mac-mini 上的 helm 是另一次 clone，升級時間差裡它送來的 payload 不會有
+  // 這個欄位。整份拒絕的話那台會整個從畫面上消失，比少一個欄位嚴重得多。
+  const old = {
+    host: 'mac-mini',
+    generatedAt: 1,
+    projects: [{
+      name: 'proj',
+      pinned: false,
+      lastActivityMs: 0,
+      sessions: [{
+        id: 'abc-123',
+        lifecycle: 'running',
+        confidence: 'high',
+        name: 'proj-01',
+        nativeStatus: 'idle',
+        origin: 'interactive',
+        updatedAt: 2_000,
+        live: null,
+        taskStatus: null,
+      }],
+    }],
+    adapterFailures: [],
+    invalid: 0,
+    prefsHealth: 'ok',
+  }
+  // assert.ok 會讓 TypeScript 收窄 safeParse 回的聯集，assert.equal(x, true)
+  // 不會（實測過）。收窄之後 parsed.data 才不用加問號。
+  const parsed = FleetPayloadSchema.safeParse(old)
+  assert.ok(parsed.success)
+  assert.equal(parsed.data.projects[0]?.sessions[0]?.idleSince, null)
 })

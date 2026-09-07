@@ -13,6 +13,14 @@ export interface FleetSession {
   nativeStatus: NativeStatus | null
   origin: SessionOrigin
   updatedAt: number
+  /**
+   * 進入閒置的時刻，不是「已經閒置多久」。
+   *
+   * 傳絕對時間戳而不是算好的 done／idle，是因為 peer 資料會被快取（P2 的
+   * stale-while-revalidate），算好的離散值在快取撐住的那段時間裡可能已經
+   * 過期，而收到的那一端看不出來。時間戳讓消費端用自己當下的時鐘現算。
+   */
+  idleSince: number | null
   live: { toolName: string; summary: string; ts: number } | null
   taskStatus: TaskStatus | null
 }
@@ -71,6 +79,7 @@ export function toPayload(board: Board, hostName: string, generatedAt: number): 
         nativeStatus: s.nativeStatus,
         origin: s.origin,
         updatedAt: s.updatedAt,
+        idleSince: s.idleSince,
         live: s.live === null ? null : { toolName: s.live.toolName, summary: s.live.summary, ts: s.live.ts },
         taskStatus: s.taskStatus,
       })),
@@ -100,6 +109,7 @@ const SessionSchema = z.object({
   nativeStatus: z.enum(['busy', 'idle']).nullable().catch(null),
   origin: z.enum(['interactive', 'programmatic', 'unknown']).catch('unknown'),
   updatedAt: z.number().catch(0),
+  idleSince: z.number().nullable().catch(null),
   live: z.object({
     toolName: z.string().catch(''),
     summary: z.string().catch(''),
