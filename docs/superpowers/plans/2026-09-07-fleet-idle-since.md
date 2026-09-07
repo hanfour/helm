@@ -312,7 +312,7 @@ npm run typecheck
 HELM_NO_REAL_PREFS=1 node --test src/serve/payload.test.ts src/session-status.test.ts
 ```
 
-預期：typecheck exit 0，兩個測試檔全綠。四個 production 呼叫端（`src/render/table.ts` 第 169、177、246 行，`src/render/sessions.ts` 第 36 行，`src/cli/open.ts` 第 106 行）傳的都是 `SessionState`，結構化滿足 `StatusInput`，不用改。
+預期：typecheck exit 0，兩個測試檔全綠。四個 production 呼叫端（`src/render/table.ts` 第 169、177、246 行，`src/render/sessions.ts` 第 36 行，`src/cli/open.ts` 第 106 行，`src/projects/group.ts` 第 51 行）傳的都是 `SessionState`，結構化滿足 `StatusInput`，不用改。
 
 - [ ] **Step 5: 跑全部測試確認行為沒變**
 
@@ -352,7 +352,7 @@ FleetSession 把同一個概念叫 confidence，欄位名不同。"
 規格 §11 的四條判準對應：
 
 1. 第 1 條由 Task 1 完成
-2. 第 2 條由 Task 2 完成。**規格把呼叫端數字寫錯了**：它說兩個（`render/table.ts`、`render/sessions.ts`），實際有四個，另外三個是 `src/cli/open.ts`、`src/projects/group.ts`，四個都不用改，結論不變。規格 §11.2 已經在最終審查後改成四個
+2. 第 2 條由 Task 2 完成。**規格把呼叫端數字寫錯了**：它說兩個（`render/table.ts`、`render/sessions.ts`），實際有四個，另外兩個是 `src/cli/open.ts` 與 `src/projects/group.ts`，四個都不用改，結論不變。規格 §11.2 已經在最終審查後改成四個
 3. 第 3 條由 Task 2 Step 6 驗證
 4. 第 4 條是給 P3b 與 P3c 動工時讀的，這次不做
 

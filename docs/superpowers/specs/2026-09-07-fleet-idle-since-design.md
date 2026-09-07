@@ -8,7 +8,7 @@
 
 ## 1. 問題
 
-`FleetPayload` 當初設計成「頁面要顯示的東西」，刻意不帶 `cwd` 與 `pid`（P2 規格 §7 有寫理由）。但同一份精簡也把 `idleSince` 一起拿掉了，而 `statusOf()`（`src/session-status.ts:32`）判斷一個 session 是不是「跑完了」，靠的正是這個欄位：
+`FleetPayload` 當初設計成「頁面要顯示的東西」，刻意不帶 `cwd` 與 `pid`（P2 規格 §7 有寫理由）。但同一份精簡也把 `idleSince` 一起拿掉了，而 `statusOf()`（`src/session-status.ts`）判斷一個 session 是不是「跑完了」，靠的正是這個欄位：
 
 ```ts
 if (s.nativeStatus !== 'idle' || s.idleSince === null) return 'idle'
@@ -16,7 +16,7 @@ const age = nowMs - s.idleSince
 return age >= 0 && age < DONE_WINDOW_MS ? 'done' : 'idle'
 ```
 
-稽核發現這件事同時擋住兩塊還沒開工的規劃：P3b（終端機顯示其他機器的 session）沒辦法對 peer 的 session 算出跟本機一致的狀態；P3c（手機頁面）現在只分 `running`／`crashed`／其他（`src/serve/page.ts:127`），沒有辦法畫出「跑完了」這個狀態，不是前端偷懶，是資料裡本來就沒有這個欄位。
+稽核發現這件事同時擋住兩塊還沒開工的規劃：P3b（終端機顯示其他機器的 session）沒辦法對 peer 的 session 算出跟本機一致的狀態；P3c（手機頁面）現在只分 `running`／`crashed`／其他（`src/serve/page.ts` 裡把 `lifecycle` 轉成 CSS class 的那個三元式），沒有辦法畫出「跑完了」這個狀態，不是前端偷懶，是資料裡本來就沒有這個欄位。
 
 ## 2. 範圍
 
@@ -40,17 +40,24 @@ return age >= 0 && age < DONE_WINDOW_MS ? 'done' : 'idle'
 idleSince: number | null
 ```
 
-跟 `src/types.ts:54` 的 `SessionState.idleSince` 同型：絕對時間戳，不是「已經閒置多久」這種算好的差值。`toPayload()` 多搬一個欄位過去，跟現有那九個欄位待遇相同：只搬不算。
+跟 `src/types.ts` 的 `SessionState.idleSince` 同型：絕對時間戳，不是「已經閒置多久」這種算好的差值。`toPayload()` 多搬一個欄位過去，跟現有那九個欄位待遇相同：只搬不算。
 
-**不加 `aggregateStatus`。** 它是 `PRIORITY.find(k => keys.has(k))`（`src/session-status.ts:63`）這種對一組 `StatusKey` 取優先序的一行邏輯，任何拿到 session 陣列的消費端都能自己算。傳一個算好的值反而會製造第二個「這個值是哪個時間點算的」問題，理由見 §4。
+**不加 `aggregateStatus`。** 它是 `PRIORITY.find(k => keys.has(k))`（`src/session-status.ts` 的 `PRIORITY`）這種對一組 `StatusKey` 取優先序的一行邏輯，任何拿到 session 陣列的消費端都能自己算。傳一個算好的值反而會製造第二個「這個值是哪個時間點算的」問題，理由見 §4。
 
-**不加 `path`。** 稽核原本以為 `renderTable` 需要它，查證後發現 `renderTable`（`src/render/table.ts`）沒有用到 `.path`。`ProjectView.path` 的三個既有用途（檢查本機目錄還在不在、比對本機偏好設定、`helm open` 用路徑消歧義，都在 `src/projects/resolve.ts`、`src/projects/group.ts:57-62`）全部是本機檔案系統的概念，對另一台機器的專案沒有意義，而且 P2 的頁面已經按機器分組顯示，每台機器自成一節（`2026-09-01-helm-peers-design.md` §4），同名專案不需要靠路徑分辨。
+**不加 `path`。** 稽核原本以為 `renderTable` 需要它，查證後發現 `renderTable`（`src/render/table.ts`）沒有用到 `.path`。`ProjectView.path` 的三個既有用途（檢查本機目錄還在不在、比對本機偏好設定、`helm open` 用路徑消歧義，都在 `src/projects/resolve.ts`、`src/projects/group.ts`）全部是本機檔案系統的概念，對另一台機器的專案沒有意義，而且 P2 的頁面已經按機器分組顯示，每台機器自成一節（`2026-09-01-helm-peers-design.md` §4），同名專案不需要靠路徑分辨。
 
 ## 4. 為什麼傳原始時間戳，以及消費端要拿什麼當「現在」
 
 傳原始時間戳而不是算好的 done／idle，理由是 peer 資料會被快取（P2 的 stale-while-revalidate，10 到 60 秒的門檻，`src/serve/merge.ts`）。算好的離散值在快取撐住的那段時間裡可能已經翻過去，而收到的那一端看不出來。
 
-但傳時間戳之後有第二個問題，這份規格的初稿沒有處理：`idleSince` 是寫它的那台機器的牆鐘，如果消費端直接用自己的 `Date.now()` 去減，那是拿兩台機器的鐘相減。P2 §3.4 明文禁止這件事：「整條路上不採信 mac-mini 的時鐘，也不採信手機的牆鐘」，而 P2 §13 也把「兩台時鐘差很多時 doctor 印的值會看起來很怪」列為已知限制，前提就是那個值不參與計算。
+但傳時間戳之後有第二個問題，這份規格的初稿沒有處理：`idleSince` 是寫它的那台機器的牆鐘。P2 §3.4 對這件事有明文規定：「整條路上不採信 mac-mini 的時鐘，也不採信手機的牆鐘」，P2 的年齡計算因此完全不碰對方的時間戳。
+
+要分清楚被禁止的是哪一種用法：
+
+- **兩台機器各出一個運算元相減**，例如 `h4 的 Date.now() - mac-mini 寫的 idleSince`。時鐘偏差會整個進到結果裡，這是 §3.4 禁止的
+- **同一台機器的兩個時間戳相減**，例如 `generatedAt - idleSince`（兩個都是 mac-mini 寫的）。偏差是兩者共有的，相減時自己抵銷，結果與那台機器的鐘準不準無關
+
+下面的公式只用後者，再加上一段純粹在本機的鐘上量出來的長度。所以它是 §3.4 那條原則的延伸，不是例外。
 
 **消費端要傳的「現在」是每台機器各自的有效時刻，不是 `Date.now()`：**
 
@@ -67,7 +74,7 @@ nowMs = machine.payload.generatedAt + machine.ageMs
 
 兩段各自單一時鐘，沒有跨機器相減。`MergedMachine` 已經同時帶著 `payload.generatedAt` 與 `ageMs`（P2 §7），需要的值都在手上。
 
-本機那一組自動退化成現行行為，不需要特例分支：`merge.ts:94` 給 self 的 `ageMs` 是 0，而 self 的 `generatedAt` 就是這次請求的時刻，所以算出來就是 `now - idleSince`。
+本機那一組自動退化成現行行為，不需要特例分支：`merge.ts` 的 `selfMachine` 給 self 的 `ageMs` 是 0，而 self 的 `generatedAt` 就是這次請求的時刻，所以算出來就是 `now - idleSince`。
 
 手機頁面再往上加一段瀏覽器的單調計時（`performance.now() - receivedAt`），與 `page.ts` 現在畫年齡的做法同一條路。
 
@@ -75,7 +82,7 @@ nowMs = machine.payload.generatedAt + machine.ageMs
 
 ## 5. TypeScript 消費端：重用，不複製
 
-`statusOf()` 與 `aggregateStatus()`（`src/session-status.ts:32`、`:66`）現在的參數型別釘死在 `SessionState`。要窄化成一個結構介面：
+`statusOf()` 與 `aggregateStatus()`（都在 `src/session-status.ts`）現在的參數型別釘死在 `SessionState`。要窄化成一個結構介面：
 
 ```ts
 interface StatusInput {
@@ -108,7 +115,7 @@ P3b 接線時要在單一位置把 `FleetSession` 轉成這兩者吃得下的形
 
 `PAGE_SCRIPT`（`src/serve/page.ts` 裡當成字串內嵌的那段 JS）跑在瀏覽器裡，import 不進 TypeScript 模組。
 
-**現況（既有缺口，不是這次才有的）**：`page.ts:127` 已經在判斷 `lifecycle`（分 `running`／`crashed`／其他），這已經是 `statusOf()` 判斷邏輯的一部分被悄悄複製了一次，沒有任何測試釘著這份複製跟 `session-status.ts` 是不是一致。
+**現況（既有缺口，不是這次才有的）**：`page.ts` 裡把 `lifecycle` 轉成 CSS class 的那個三元式已經在判斷它（分 `running`／`crashed`／其他），這已經是 `statusOf()` 判斷邏輯的一部分被悄悄複製了一次，沒有任何測試釘著這份複製跟 `session-status.ts` 是不是一致。
 
 **這次要補的範圍**：busy／done／idle 那三個分支，也就是 `nativeStatus !== 'idle'` 的判斷、`DONE_WINDOW_MS` 那個門檻常數、以及 `age >= 0` 那個時鐘偏移的負數保護。不複製 `HELM_NO_DONE` 那個分支：那是機器層級的環境變數，瀏覽器讀不到，複製了也沒有意義。
 
@@ -118,7 +125,7 @@ P3c 動工時，這條交叉比對測試同時補上 §6 提到的既有缺口�
 
 ## 7. 已知限制：`HELM_NO_DONE` 的作用範圍在跨機器之後沒有定義
 
-`HELM_NO_DONE` 是讀伺服器那台機器的環境變數（`src/session-status.ts:36-43` 那段回退開關的說明）。手機的 done／idle 判斷發生在瀏覽器裡（§6 決定的方向），瀏覽器讀不到伺服器的環境變數。
+`HELM_NO_DONE` 是讀伺服器那台機器的環境變數（`src/session-status.ts` 裡 `statusOf` 那段回退開關的註解）。手機的 done／idle 判斷發生在瀏覽器裡（§6 決定的方向），瀏覽器讀不到伺服器的環境變數。
 
 真要接起來，`/api/fleet` 得多傳一個布林值反映「這台現在有沒有開回退」，不能傳環境變數本身。**這次不解決**，先寫下來，免得哪天有人在生產環境設了 `HELM_NO_DONE=1` 卻發現手機頁面沒有跟著退回，被當成一個新發現的 bug 重新調查一次。
 
@@ -135,7 +142,7 @@ P3c 動工時，這條交叉比對測試同時補上 §6 提到的既有缺口�
 
 ## 8. Schema 與相容性
 
-`FleetPayloadSchema` 的 `SessionSchema`（`src/serve/payload.ts:104-119`）比照現有欄位的規矩加一行：
+`FleetPayloadSchema` 的 `SessionSchema`（`src/serve/payload.ts`）比照現有欄位的規矩加一行：
 
 ```ts
 idleSince: z.number().nullable().catch(null),
