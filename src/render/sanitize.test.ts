@@ -38,3 +38,21 @@ test('emoji 與寬字元不受影響', () => {
 test('空字串回空字串', () => {
   assert.equal(sanitizeForTerminal(''), '')
 })
+
+test('雙向文字覆寫與嵌入字元換成獨立的可見替代符號', () => {
+  for (const ch of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e']) {
+    assert.equal(sanitizeForTerminal(`proj${ch}peer`), 'proj\u2426peer')
+  }
+})
+
+test('雙向文字隔離字元一律換掉', () => {
+  for (const ch of ['\u2066', '\u2067', '\u2068', '\u2069']) {
+    assert.equal(sanitizeForTerminal(`proj${ch}peer`), 'proj\u2426peer')
+  }
+})
+
+test('雙向文字控制範圍外的相鄰字元原樣通過', () => {
+  for (const ch of ['\u2029', '\u202f', '\u2065', '\u206a']) {
+    assert.equal(sanitizeForTerminal(`a${ch}b`), `a${ch}b`)
+  }
+})
