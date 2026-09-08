@@ -25,8 +25,14 @@ export interface PeerSnapshot {
 
 export interface PeerCache {
   snapshot(address: string): PeerSnapshot
-  /** 該刷新的就在背景抓，不等抓完。順便把已經不在清單裡的機器清掉。 */
-  refreshIfStale(peers: readonly PeerEntry[], now: number): void
+  /**
+   * 該刷新的就在背景抓，不等抓完。順便把已經不在清單裡的機器清掉。
+   *
+   * 回傳這一輪與這些機器相關、還沒結束的抓取。呼叫端要等資料變新時只等
+   * 這一組，不要用 `settled()`：那個會等到 pending 真的空掉，包含別人在
+   * 等待期間排進來的，於是沒有上界。
+   */
+  refreshIfStale(peers: readonly PeerEntry[], now: number): readonly Promise<void>[]
   /** 等目前所有背景抓取結束。只有測試需要這個。 */
   settled(): Promise<void>
   /**
@@ -63,9 +69,10 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
   // 每次更新換掉整張表，不改裡面的 snapshot 物件：讀取端拿到的那一份
   // 不會在它腳下變成別的東西。
   let table: ReadonlyMap<string, PeerSnapshot> = new Map()
-  // 進行中的請求。這是併發旗標不是資料，所以就地增刪。少了它的話，一台
-  // 睡著的機器要等滿 2 秒逾時，那期間每次頁面輪詢都會再排一個請求上去。
-  const inFlight = new Set<string>()
+  // 進行中的請求，位址對到那個還沒結束的 promise。用 Map 不用 Set 是因為
+  // 呼叫端要能拿到「這台正在跑的那一個」來等：一次性的 CLI 指令要等的是
+  // 資料變新，不是自己這一輪有沒有排到東西。
+  const inFlight = new Map<string, Promise<void>>()
   // 還沒落地的背景抓取，每一個在自己結束時把自己移除。用只增不減的陣列
   // 追蹤的話，清空它的唯一路徑（`settled()`）只有測試會走，而這個行程在
   // LaunchAgent 底下一跑就是好幾天。
@@ -104,9 +111,8 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
     record(address, result, deps.now())
   }
 
-  function start(address: string, at: number): void {
-    inFlight.add(address)
-    // 發出請求的當下就記。`inFlight` 已經在擋重複請求，所以早記不會讓請求堆疊。
+  function start(address: string, at: number): Promise<void> {
+    // 發出請求的當下就記。重複請求由 `inFlight` 擋，所以早記不會讓請求堆疊。
     mark(address, at)
     const done = attempt(address)
       .catch((err: unknown) => {
@@ -114,9 +120,11 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
         report(`helm serve 記不下 ${address} 的抓取結果：${messageOf(err)}\n`)
       })
       .finally(() => { inFlight.delete(address) })
+    inFlight.set(address, done)
     pending.add(done)
     // 結束時把自己移出追蹤。上面已經接住錯誤，這條鏈不會再 reject。
     void done.then(() => { pending.delete(done) })
+    return done
   }
 
   return {
@@ -130,8 +138,14 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
       // 它會一直留在記憶體裡，而且重新加回來時看到的是一份舊資料。
       table = new Map([...table].filter(([address]) => listed.has(address)))
 
+      const round: Promise<void>[] = []
       for (const peer of peers) {
-        if (inFlight.has(peer.address)) continue
+        const running = inFlight.get(peer.address)
+        if (running !== undefined) {
+          // 已經在跑的也算本輪相關：等它結束就是等這台的資料變新。
+          round.push(running)
+          continue
+        }
         const snap = table.get(peer.address)
         // 沒有 snapshot 就一定抓。不要拿 `triedAt` 的預設值 0 去比時間差：
         // 那是「從沒抓過」的哨兵值，不是一個真的時刻，而 `now` 剛好接近 0 時
@@ -141,8 +155,9 @@ export function createPeerCache(deps: PeerCacheDeps): PeerCache {
         // 才剛抓過。`remote/cache.ts` 的 `shouldRefresh` 是同一個處理。
         if (snap !== undefined && Math.abs(now - snap.triedAt) < POLL_MS) continue
 
-        start(peer.address, now)
+        round.push(start(peer.address, now))
       }
+      return round
     },
 
     async settled() {

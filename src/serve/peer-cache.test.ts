@@ -233,3 +233,58 @@ test('時鐘倒退不會把機器卡在永不重抓', async () => {
   await cache.settled()
   assert.equal(f.calls(), 2)
 })
+
+test('refreshIfStale 回傳本輪相關的 promise，不含之後才排進來的', async () => {
+  // 這是 CLI 等待的上界所在。settled() 會等到 pending 真的空掉，所以頁面
+  // 在 CLI 等待期間排進來的工作會把 CLI 一起拖著。
+  const gate: Array<() => void> = []
+  const cache = createPeerCache({
+    fetch: () => new Promise<PeerFetchResult>((resolve) => {
+      gate.push(() => { resolve({ kind: 'ok', payload: PAYLOAD }) })
+    }),
+    now: () => 1_000,
+  })
+
+  const first = cache.refreshIfStale([{ name: 'a', address: '100.64.0.1' }], 1_000)
+  assert.equal(first.length, 1)
+
+  // 另一台在第一輪之後才被加進清單，等同頁面在 CLI 等待期間排進新的。
+  cache.refreshIfStale(
+    [{ name: 'a', address: '100.64.0.1' }, { name: 'b', address: '100.64.0.2' }],
+    1_000,
+  )
+  assert.equal(cache.pendingCount(), 2)
+
+  // 只放行第一台，等第一輪回傳的那一組。第二台仍然卡著。
+  gate[0]?.()
+  await Promise.allSettled(first)
+  assert.equal(cache.pendingCount(), 1)
+
+  gate[1]?.()
+  await cache.settled()
+})
+
+test('已經在跑的抓取也會出現在回傳裡', async () => {
+  // 頁面剛排了一個，CLI 接著進來。CLI 要等的是那份資料變新，不是「我這輪
+  // 有沒有排到東西」，所以已經在跑的那個也算本輪相關。
+  const gate: Array<() => void> = []
+  const cache = createPeerCache({
+    fetch: () => new Promise<PeerFetchResult>((resolve) => {
+      gate.push(() => { resolve({ kind: 'ok', payload: PAYLOAD }) })
+    }),
+    now: () => 1_000,
+  })
+  const peers = [{ name: 'a', address: '100.64.0.1' }]
+
+  const page = cache.refreshIfStale(peers, 1_000)
+  assert.equal(page.length, 1)
+
+  // 同一輪內再問一次：不會重複排（inFlight 擋著），但仍要拿得到那個 promise。
+  const cli = cache.refreshIfStale(peers, 1_000)
+  assert.equal(cli.length, 1)
+  assert.equal(cache.pendingCount(), 1)
+
+  gate[0]?.()
+  await Promise.allSettled(cli)
+  assert.equal(cache.pendingCount(), 0)
+})
