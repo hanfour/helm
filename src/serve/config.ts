@@ -57,3 +57,9 @@ export const PEER_TIMEOUT_MS = 2_000
  * 不該能靠一份無限長的回應吃光 helm 的記憶體。
  */
 export const PEER_MAX_BYTES = 4 * 1024 * 1024
+
+/** CLI 總逾時，涵蓋連線、wait=1 最多等 2 秒，以及讀完 body。 */
+export const LOCAL_FLEET_TIMEOUT_MS = 5_000
+
+/** 多台合併的總量上限，不能沿用單台的 PEER_MAX_BYTES。 */
+export const LOCAL_FLEET_MAX_BYTES = PEER_MAX_BYTES * 8
