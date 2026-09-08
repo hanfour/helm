@@ -1,7 +1,7 @@
 # helm status 的機器維度 — 設計
 
 **日期**：2026-09-08
-**狀態**：設計待核可
+**狀態**：設計已核可，待實作計畫
 **關聯**：2026-09-01-helm-peers-design.md（P2，peer 的抓取、快取與合併）、2026-09-07-fleet-idle-since-design.md（`FleetPayload` 的形狀與消費策略）
 
 ---
