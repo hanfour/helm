@@ -17,7 +17,6 @@ import { reconcileSessions } from '../reconcile/lifecycle.ts'
 import { readLiveMarker } from '../reconcile/live.ts'
 import { renderTable, type RenderOptions } from '../render/table.ts'
 import { hostname } from 'node:os'
-import { stripVTControlCharacters } from 'node:util'
 import { sanitizeForTerminal } from '../render/sanitize.ts'
 import { readPeers } from '../serve/peers.ts'
 import { toPayload } from '../serve/payload.ts'
@@ -136,10 +135,10 @@ export async function runStatus(argv: readonly string[]): Promise<number> {
     : tableOutput(result, fleet, { color: useColor(argv), nowMs: now, all }))
   // stdout 永遠是一份合法 JSON；說明與終端機字串走同一條消毒邊界。
   if (json && fleet?.kind === 'unavailable') {
-    process.stderr.write(`只顯示這台：${sanitizeForTerminal(stripVTControlCharacters(fleet.reason))}\n`)
+    process.stderr.write(`只顯示這台：${sanitizeForTerminal(fleet.reason)}\n`)
   }
   if (json && fleet?.kind === 'ok' && fleet.merged.peersError !== null) {
-    process.stderr.write(`peers.json：${sanitizeForTerminal(stripVTControlCharacters(fleet.merged.peersError))}\n`)
+    process.stderr.write(`peers.json：${sanitizeForTerminal(fleet.merged.peersError)}\n`)
   }
   return 0
 }
@@ -154,14 +153,15 @@ function jsonOutput(board: Board, fleet: FleetSourceResult | null): string {
 function tableOutput(board: Board, fleet: FleetSourceResult | null, opts: RenderOptions): string {
   if (fleet?.kind !== 'ok') {
     return renderTable(board, opts) + (fleet?.kind === 'unavailable'
-      ? `只顯示這台：${sanitizeForTerminal(stripVTControlCharacters(fleet.reason))}\n` : '')
+      ? `只顯示這台：${sanitizeForTerminal(fleet.reason)}\n` : '')
   }
+  const localName = fleet.merged.machines.find((m) => m.self)?.name ?? hostname()
   const output = machineSections({
     ...fleet.merged,
     machines: [
       // 只把本次 collectStatus 轉成畫面資料，不從 serve 的 self 還原 Board。
-      { name: hostname(), self: true, state: 'ok', ageMs: 0, lastOkAt: opts.nowMs,
-        error: null, payload: toPayload(board, hostname(), opts.nowMs) },
+      { name: localName, self: true, state: 'ok', ageMs: 0, lastOkAt: opts.nowMs,
+        error: null, payload: toPayload(board, localName, opts.nowMs) },
       ...fleet.merged.machines.filter((m) => !m.self),
     ],
   }, opts)

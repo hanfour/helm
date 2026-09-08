@@ -1,5 +1,7 @@
+import { stripVTControlCharacters } from 'node:util'
+
 /**
- * 把外來字串裡的控制字元換成看得見的替代符號。
+ * 先移除外來字串裡的完整 VT 控制序列，再把剩餘控制字元換成看得見的符號。
  *
  * peer 送來的專案名與 session 名會被印進終端機，而 `payload.ts` 的 schema
  * 只驗它是非空字串。ESC 可以清畫面、移動游標、改顏色，換行與回車可以偽造
@@ -7,13 +9,13 @@
  * 頁面上的字」是同一件事，只是換了一個呈現面。
  * 雙向文字覆寫與隔離字元也要擋，避免 peer 改變顯示順序來偽造名字。
  *
- * 換成 Unicode 的 Control Pictures（U+2400 起）而不是直接刪掉：刪掉會讓
+ * 剩餘控制字元換成 Unicode 的 Control Pictures（U+2400 起）而不是直接刪掉：刪掉會讓
  * 帶控制字元的名字與正常的名字在畫面上分不出來，而前者是有人在試探。
  *
  * 只給終端機用。JSON 那條保留原始值，那是給程式讀的。
  */
 export function sanitizeForTerminal(text: string): string {
-  return [...text].map(replaceControl).join('')
+  return [...stripVTControlCharacters(text)].map(replaceControl).join('')
 }
 
 /** U+2400 起是 C0 的圖形化表示，順序與 C0 本身一致，所以可以直接位移。 */

@@ -202,7 +202,7 @@ export function summaryCounts(projects: readonly RowProject[], opts: RenderOptio
  * 等輸入的、helm 承認自己不確定的（UNEARNED_LABEL），最後才是已結束。
  * 已結束退到最後：那些沒有一個是使用者會採取行動的對象。
  */
-const SUMMARY_ORDER: readonly string[] = [
+export const SUMMARY_ORDER: readonly string[] = [
   LABEL.crashed, LABEL.done, LABEL.busy, LABEL.idle, UNEARNED_LABEL, LABEL.ended,
 ]
 

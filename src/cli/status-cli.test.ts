@@ -171,7 +171,7 @@ function fleetPayload(): MergedPayload {
     }] }],
   }
   return { generatedAt: 9_000_000, peersError: null, machines: [
-    { name: 'wrong-self', self: true, state: 'ok', ageMs: 0, lastOkAt: 1, error: null,
+    { name: 'normalized-self', self: true, state: 'ok', ageMs: 0, lastOkAt: 1, error: null,
       payload: { ...payload, projects: [{ ...payload.projects[0]!, name: 'must-not-appear' }] } },
     { name: 'mini', self: false, state: 'ok', ageMs: 12_000, lastOkAt: 8_000_000, error: null, payload },
   ] }
@@ -216,7 +216,7 @@ test('fleet JSON 保留原字串及完整本機 Board，僅加入 peer machines'
   const table = await captureAsync(fixture, () => runStatus(['--all', '--no-color']))
   assert.match(table.out, /proj/)
   assert.match(table.out, /mini  .*12 秒前/)
-  assert.doesNotMatch(table.out, /must-not-appear|wrong-self|\u001b|\[2J/)
+  assert.doesNotMatch(table.out, /must-not-appear|\u001b|\[2J/)
   assert.match(table.out, /2 個專案/)
   assert.equal(fetch.mock.callCount(), 2)
 })
@@ -260,4 +260,10 @@ test('成功 fleet 的 peersError 在 JSON 模式也不靜默且不污染 stdout
   assert.ok(Object.hasOwn(JSON.parse(json.out), 'machines'))
   assert.match(json.err, /config.*failed/)
   assert.doesNotMatch(json.err, /\u001b|\[2J/)
+})
+
+test('本機分節採用 fleet payload 的正規化 self 名稱', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json(fleetPayload()))
+  const table = await captureAsync(fleetHome(), () => runStatus(['--all', '--no-color']))
+  assert.equal(table.out.split('\n')[0], 'normalized-self')
 })

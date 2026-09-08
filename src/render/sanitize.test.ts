@@ -7,9 +7,9 @@ test('一般的名字原樣通過', () => {
   assert.equal(sanitizeForTerminal('我的專案-2'), '我的專案-2')
 })
 
-test('ESC 換成可見的替代，不讓它啟動控制序列', () => {
+test('完整 VT 序列移除，不讓它啟動終端機指令', () => {
   // \u001b[2J 是清畫面。原樣印出去的話，另一台機器可以決定你終端機的內容。
-  assert.equal(sanitizeForTerminal('proj\u001b[2J'), 'proj␛[2J')
+  assert.equal(sanitizeForTerminal('proj\u001b[2J'), 'proj')
 })
 
 test('換行與回車換掉，不讓它偽造出新的一行', () => {
@@ -55,4 +55,10 @@ test('雙向文字控制範圍外的相鄰字元原樣通過', () => {
   for (const ch of ['\u2029', '\u202f', '\u2065', '\u206a']) {
     assert.equal(sanitizeForTerminal(`a${ch}b`), `a${ch}b`)
   }
+})
+
+test('整個 CSI 序列連同參數與結尾移除，不只替換 ESC', () => {
+  assert.equal(sanitizeForTerminal('before\u001b[12;34Hafter'), 'beforeafter')
+  assert.equal(sanitizeForTerminal('before\u009b2Jafter'), 'beforeafter')
+  assert.equal(sanitizeForTerminal('a\u001b'), 'a␛')
 })

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MergedMachine, MergedPayload } from '../serve/merge.ts'
@@ -96,4 +97,26 @@ test('年齡 10 秒內正常，10 至 60 秒警告，超過 60 秒不畫內容',
   const out = machineSections(merged(machine({ ageMs: 60_001 })), opts)
   assert.match(out, /問不到/)
   assert.doesNotMatch(out, /remote-project/)
+})
+
+test('機器名在所有標題分支移除 CSI 並把換行留在同一行', () => {
+  for (const overrides of [
+    { state: 'ok', self: true },
+    { state: 'ok', self: false },
+    { state: 'unreachable', lastOkAt: null },
+    { state: 'unreachable', lastOkAt: 1 },
+    { state: 'error', error: 'broken' },
+  ] satisfies Partial<MergedMachine>[]) {
+    const out = machineSections(merged(machine({ ...overrides, name: 'evil\u001b[2J\nfake-heading' })), opts)
+    assert.doesNotMatch(out, /\[2J|\u001b/)
+    const lines = out.split('\n').filter((line) => /evil|fake-heading/.test(line))
+    assert.equal(lines.length, 1)
+    assert.ok(lines[0]!.includes('evil␊fake-heading'))
+  }
+})
+
+test('fleet 統計直接使用 rows 匯出的 SUMMARY_ORDER', () => {
+  const source = readFileSync(new URL('./fleet-view.ts', import.meta.url), 'utf8')
+  assert.match(source, /import \{[^}]*\bSUMMARY_ORDER\b[^}]*\} from '\.\.\/render\/rows\.ts'/)
+  assert.match(source, /const parts = SUMMARY_ORDER\.flatMap\(/)
 })
