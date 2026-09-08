@@ -36,11 +36,11 @@ test('統計用傳進來的 nowMs，不用當下的時鐘', () => {
     }],
   })
   const counts = summaryCounts([project], OPTS)
-  assert.equal(counts.get('跑完了'), 1)
+  assert.deepEqual(counts.get('跑完了'), { count: 1, guess: false })
 
   const older = summaryCounts([project], { ...OPTS, nowMs: NOW + 3_600_000 })
   assert.equal(older.get('跑完了'), undefined)
-  assert.equal(older.get('等輸入'), 1)
+  assert.deepEqual(older.get('等輸入'), { count: 1, guess: false })
 })
 
 test('低信心的 ended_clean 算成沒有動靜，不算已結束', () => {
@@ -51,6 +51,18 @@ test('低信心的 ended_clean 算成沒有動靜，不算已結束', () => {
       nativeStatus: null, idleSince: null,
     }],
   })], OPTS)
-  assert.equal(counts.get('沒有動靜'), 1)
+  assert.deepEqual(counts.get('沒有動靜'), { count: 1, guess: false })
   assert.equal(counts.get('已結束'), undefined)
+})
+
+test('同一標籤的高低信心合併計數並保留 guess', () => {
+  const projects = (['high', 'low'] as const).map((lifecycleConfidence) => proj({
+    aggregateStatus: 'crashed',
+    sessions: [{
+      lifecycle: 'crashed', lifecycleConfidence,
+      nativeStatus: null, idleSince: null,
+    }],
+  }))
+  const counts = summaryCounts(projects, OPTS)
+  assert.deepEqual([...counts], [['已中斷', { count: 2, guess: true }]])
 })

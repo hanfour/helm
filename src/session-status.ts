@@ -1,4 +1,4 @@
-import type { Lifecycle, NativeStatus, SessionState } from './types.ts'
+import type { Confidence, Lifecycle, NativeStatus } from './types.ts'
 
 export type StatusKey = 'busy' | 'idle' | 'done' | 'ended' | 'crashed'
 
@@ -13,6 +13,12 @@ export interface StatusInput {
   lifecycle: Lifecycle
   nativeStatus: NativeStatus | null
   idleSince: number | null
+}
+
+/** 只要求宣告可信度判斷需要的欄位，讓 SessionState 與 RowSession 共用。 */
+export interface UnearnedClaimInput {
+  lifecycle: Lifecycle
+  lifecycleConfidence: Confidence
 }
 
 /**
@@ -80,7 +86,7 @@ export function aggregateStatus(
  * a claim helm has not earned. Every face that renders a label has to ask
  * this; putting it here is what stops the third one from forgetting.
  */
-export function isUnearnedClaim(s: SessionState): boolean {
+export function isUnearnedClaim(s: UnearnedClaimInput): boolean {
   // `statusOf` 回 'ended' 的充要條件就是 lifecycle 為 ended_clean，直接判
   // lifecycle 讓這個函式不必知道時間。
   return s.lifecycleConfidence === 'low' && s.lifecycle === 'ended_clean'

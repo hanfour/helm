@@ -18,8 +18,8 @@ export function renderTable(board: Board, opts: RenderOptions): string {
     return `沒有找到符合條件的專案。\n（近 ${ACTIVITY_WINDOW_DAYS} 天內有活動、且是 git repo 的專案才會列出）\n${warning}`
   }
   const body = renderProjectRows(board.projects, opts)
-  const parts = [...summaryCounts(board.projects, opts)].map(([label, count]) =>
-    label.endsWith('?') ? `${label.slice(0, -1)} ${count}?` : `${label} ${count}`,
+  const parts = [...summaryCounts(board.projects, opts)].map(([label, { count, guess }]) =>
+    `${label} ${count}${guess ? '?' : ''}`,
   )
   const summary = `\n${board.projects.length} 個專案・${parts.join('・')}`
   return `${body}\n${summary}\n${renderHint(opts)}${warning}`

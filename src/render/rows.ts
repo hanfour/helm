@@ -30,9 +30,6 @@ export interface RowProject {
   sessions: readonly RowSession[]
 }
 
-// 原函式只讀 lifecycle 與 lifecycleConfidence；在此縮窄過寬的參數宣告。
-const rowIsUnearnedClaim = isUnearnedClaim as (s: RowSession) => boolean
-
 /** 狀態標籤固定為三個中文字，避免終端機欄寬錯位。 */
 const LABEL: Record<StatusKey, string> = {
   busy: '執行中',
@@ -185,17 +182,17 @@ function noteOf(p: RowProject, opts: RenderOptions): string {
     .join('・')
 }
 
-/** 依顯示標籤分桶；含低信心判定的桶以標籤尾端的問號保留信心。 */
-export function summaryCounts(projects: readonly RowProject[], opts: RenderOptions): Map<string, number> {
+/** 依顯示標籤分桶；信心獨立保存，讓跨機器統計能依同一個 key 合併。 */
+export function summaryCounts(projects: readonly RowProject[], opts: RenderOptions): Map<string, { count: number; guess: boolean }> {
   const sessions = projects.flatMap((p) => p.sessions)
-  const counts = new Map<string, number>()
+  const counts = new Map<string, { count: number; guess: boolean }>()
   for (const label of SUMMARY_ORDER) {
     const inBucket = sessions.filter((s) => summaryLabel(s, opts) === label)
     if (inBucket.length === 0) continue
     // 「沒有動靜」已表達不確定，不再重複加問號。
     const guess = label !== UNEARNED_LABEL
       && inBucket.some((s) => s.lifecycleConfidence === 'low')
-    counts.set(`${label}${guess ? '?' : ''}`, inBucket.length)
+    counts.set(label, { count: inBucket.length, guess })
   }
   return counts
 }
@@ -210,5 +207,5 @@ const SUMMARY_ORDER: readonly string[] = [
 ]
 
 function summaryLabel(s: RowSession, opts: RenderOptions): string {
-  return rowIsUnearnedClaim(s) ? UNEARNED_LABEL : LABEL[statusOf(s, opts.nowMs)]
+  return isUnearnedClaim(s) ? UNEARNED_LABEL : LABEL[statusOf(s, opts.nowMs)]
 }
