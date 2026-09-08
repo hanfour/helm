@@ -327,6 +327,86 @@ async function waitUntil(check: () => Promise<boolean>, timeoutMs = 2_000): Prom
   }
 }
 
+const PEER_PAYLOAD = {
+  host: 'mac-mini', generatedAt: 0, projects: [],
+  adapterFailures: [], invalid: 0, prefsHealth: 'ok' as const,
+}
+
+test('wait=1 時等本輪抓取完成才回應', async (t) => {
+  const home = tmp(t)
+  mkdirSync(join(home, '.helm'), { recursive: true })
+  writeFileSync(join(home, '.helm', 'peers.json'),
+    JSON.stringify({ peers: [{ name: 'mac-mini', address: '100.64.0.9' }] }), 'utf8')
+
+  const releases: Array<() => void> = []
+  const base = await startFleetServe(t, home, {
+    peerFetch: () => new Promise((resolve) => {
+      releases.push(() => resolve({ kind: 'ok', payload: PEER_PAYLOAD }))
+    }),
+  })
+  let answered = false
+  const done = fetch(`${base}/api/fleet?wait=1`, { signal: AbortSignal.timeout(5_000) }).then(async (r) => {
+    answered = true
+    assert.equal(r.status, 200)
+    return r.json() as Promise<{ machines: Array<{ self: boolean; state: string }> }>
+  })
+  try {
+    await waitUntil(async () => releases.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(answered, false, '還沒放行就回應了，表示沒有等')
+  } finally {
+    for (const release of releases) release()
+  }
+  const body = await done
+  assert.equal(body.machines.find((m) => !m.self)?.state, 'ok')
+})
+
+test('不帶 wait 時不等，立刻回手上那份', async (t) => {
+  const home = tmp(t)
+  mkdirSync(join(home, '.helm'), { recursive: true })
+  writeFileSync(join(home, '.helm', 'peers.json'),
+    JSON.stringify({ peers: [{ name: 'mac-mini', address: '100.64.0.9' }] }), 'utf8')
+
+  const base = await startFleetServe(t, home, { peerFetch: () => new Promise(() => {}) })
+  const r = await fetch(`${base}/api/fleet`, { signal: AbortSignal.timeout(5_000) })
+  assert.equal(r.status, 200)
+  const body = await r.json() as { machines: Array<{ self: boolean; state: string; lastOkAt: number | null }> }
+  const peer = body.machines.find((m) => !m.self)
+  assert.equal(peer?.state, 'unreachable')
+  assert.equal(peer?.lastOkAt, null)
+})
+
+test('等完之後才取時間與收集本機資料，不是等待前那份', async (t) => {
+  const home = tmp(t)
+  mkdirSync(join(home, '.helm'), { recursive: true })
+  writeFileSync(join(home, '.helm', 'peers.json'),
+    JSON.stringify({ peers: [{ name: 'mac-mini', address: '100.64.0.9' }] }), 'utf8')
+
+  const releases: Array<() => void> = []
+  const collectedAt: number[] = []
+  const base = await startFleetServe(t, home, {
+    board: () => { collectedAt.push(Date.now()); return BOARD },
+    peerFetch: () => new Promise((resolve) => {
+      releases.push(() => resolve({ kind: 'ok', payload: PEER_PAYLOAD }))
+    }),
+  })
+  const done = fetch(`${base}/api/fleet?wait=1`, { signal: AbortSignal.timeout(5_000) })
+    .then((r) => r.json() as Promise<{ generatedAt: number }>)
+  let releasedAt: number
+  try {
+    await waitUntil(async () => releases.length === 1)
+    // 確保放行時間晚於請求開始，避免毫秒精度讓等待前取時間的錯誤通過。
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.deepEqual(collectedAt, [], '等待完成前不該收集本機資料')
+    releasedAt = Date.now()
+  } finally {
+    for (const release of releases) release()
+  }
+  assert.ok((await done).generatedAt >= releasedAt, '回應的 generatedAt 早於放行時間')
+  assert.equal(collectedAt.length, 1)
+  assert.ok(collectedAt[0]! >= releasedAt, '本機資料在等待前就收集了')
+})
+
 test('/api/fleet 回合併後的形狀', async (t) => {
   const base = await startFleetServe(t, tmp(t))
   const r = await fetch(`${base}/api/fleet`)

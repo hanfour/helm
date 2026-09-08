@@ -89,14 +89,19 @@ export async function runServe(
     reportError: (line) => { writeErr(line) },
   })
 
-  const fleet = (): MergedPayload => {
-    const now = Date.now()
+  const fleet = async (wait: boolean): Promise<MergedPayload> => {
     // 每次請求重讀。這個檔案只有幾百 bytes，換到的是 `helm peer add` 之後
     // 不必重啟服務。
     const read = readPeers(paths.peersFile)
     const peers = read.kind === 'ok' ? read.peers : []
-    cache.refreshIfStale(peers, now)
+    const round = cache.refreshIfStale(peers, Date.now())
+    if (wait) {
+      // 只等本輪；settled() 會連等待期間其他請求排入的工作一起等。
+      await Promise.allSettled(round)
+    }
 
+    // 等待後才取時間與收集本機資料，避免低估 peer 年齡或把舊資料標成即時。
+    const now = Date.now()
     let payload: FleetPayload | null = null
     let error: string | null = null
     try {

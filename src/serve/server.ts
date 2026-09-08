@@ -9,12 +9,14 @@ export interface ServerDeps {
   /** 每次請求呼叫一次。注入讓測試不必碰真實家目錄。 */
   board: () => Board
   /**
-   * 合併好的多機看板，只給頁面用。
+   * 合併好的多機看板。
+   * `wait` 為 true 時等本輪 peer 抓取完成，給一次性的 CLI 指令用；
+   * false 是頁面輪詢，立刻回手上那份。
    *
    * 必填。做成可選的話，「忘了接線」會變成一個空白的頁面而不是一個編不過的
    * 專案，而 `npm test` 不檢查型別，那種漏接不會有任何一條測試抓得到。
    */
-  fleet: () => MergedPayload
+  fleet: (wait: boolean) => MergedPayload | Promise<MergedPayload>
   hostName: string
   now: () => number
   /**
@@ -74,10 +76,10 @@ function hostOf(header: string): string {
  * 根本不會丟例外，見兩處呼叫端各自的註解）。合併成同一句會讓看的人分不出
  * 是哪一種失敗。
  */
-function respondJson(res: ServerResponse, build: () => unknown, errorPrefix: string): void {
+async function respondJson(res: ServerResponse, build: () => unknown | Promise<unknown>, errorPrefix: string): Promise<void> {
   let body: string
   try {
-    body = JSON.stringify(build())
+    body = JSON.stringify(await build())
   } catch (err) {
     res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
     res.end(`${errorPrefix}${err instanceof Error ? err.message : String(err)}\n`)
@@ -113,15 +115,17 @@ export function createHelmServer(deps: ServerDeps): Server {
     if (path === API_PATH) {
       // 空清單會被讀成「這台沒有 session」，那跟「helm 算不出來」是兩件事，
       // 所以錯誤前綴要講的是後者。
-      respondJson(res, () => toPayload(deps.board(), deps.hostName, deps.now()), 'helm 算不出這台機器的狀態：')
+      void respondJson(res, () => toPayload(deps.board(), deps.hostName, deps.now()), 'helm 算不出這台機器的狀態：')
       return
     }
 
     if (path === FLEET_PATH) {
+      // 只認 wait=1，供一次性的 CLI 指令等待本輪刷新。
+      const wait = new URLSearchParams((req.url ?? '').split('?')[1] ?? '').get('wait') === '1'
       // `deps.fleet()` 丟例外表示連組出一份 payload 都失敗了，那與「某一台
       // 算不出來」不同：後者由 `mergeFleet` 標在那一台上，整份仍然回 200，
       // 走不到這個 catch。
-      respondJson(res, deps.fleet, 'helm 組不出這份看板：')
+      void respondJson(res, () => deps.fleet(wait), 'helm 組不出這份看板：')
       return
     }
 

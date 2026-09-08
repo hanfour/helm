@@ -121,6 +121,41 @@ test('fleet 丟例外時回 500 與原因，不是空看板', async (t) => {
   assert.match(await r.text(), /看板組不起來/)
 })
 
+test('/api/fleet 只有 wait=1 會把 true 傳給 fleet', async (t) => {
+  const seen: boolean[] = []
+  const base = await start(t, {
+    board: emptyBoard, hostName: 'h4', now: () => 0,
+    fleet: (wait) => { seen.push(wait); return { generatedAt: 0, machines: [], peersError: null } },
+  })
+  for (const query of ['?wait=1', '', '?wait=0', '?wait=true', '?wait=']) {
+    const r = await fetch(`${base}${FLEET_PATH}${query}`)
+    assert.equal(r.status, 200)
+    await r.json()
+  }
+  assert.deepEqual(seen, [true, false, false, false, false])
+})
+
+test('fleet 回 Promise 時序列化的是它解出來的值，不是空物件', async (t) => {
+  const base = await start(t, {
+    board: emptyBoard, hostName: 'h4', now: () => 0,
+    fleet: () => Promise.resolve({ generatedAt: 7, machines: [], peersError: null }),
+  })
+  const r = await fetch(`${base}${FLEET_PATH}?wait=1`)
+  assert.equal(r.status, 200)
+  assert.deepEqual(await r.json(), { generatedAt: 7, machines: [], peersError: null })
+})
+
+test('fleet 的 Promise reject 時回 500，行程不掛掉', async (t) => {
+  const base = await start(t, {
+    board: emptyBoard, hostName: 'h4', now: () => 0,
+    fleet: () => Promise.reject(new Error('組不出來')),
+  })
+  const r = await fetch(`${base}${FLEET_PATH}?wait=1`)
+  assert.equal(r.status, 500)
+  assert.match(await r.text(), /helm 組不出這份看板：組不出來/u)
+  assert.equal((await fetch(`${base}${API_PATH}`)).status, 200)
+})
+
 test('頁面路徑不呼叫 board，靜態頁不該被資料錯誤拖垮', async (t) => {
   let calls = 0
   const base = await start(t, {
