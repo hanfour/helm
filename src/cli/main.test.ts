@@ -133,4 +133,7 @@ test('helm help 印出用法並回傳 0', () => {
   const r = run(`"$HELM_ENTRY" help`, SCRATCH.root)
   assert.equal(r.code, 0)
   assert.match(r.out, /用法：/)
+  assert.match(r.out, /本機程式跑的 session/)
+  assert.match(r.out, /peer 只含對方 serve 的預設集合/)
+  assert.match(r.out, /不能增加 peer session/)
 })

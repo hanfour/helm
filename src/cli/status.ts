@@ -15,7 +15,14 @@ import { ACTIVITY_WINDOW_DAYS } from '../projects/include.ts'
 import { readPrefs } from '../projects/prefs.ts'
 import { reconcileSessions } from '../reconcile/lifecycle.ts'
 import { readLiveMarker } from '../reconcile/live.ts'
-import { renderTable } from '../render/table.ts'
+import { renderTable, type RenderOptions } from '../render/table.ts'
+import { hostname } from 'node:os'
+import { stripVTControlCharacters } from 'node:util'
+import { sanitizeForTerminal } from '../render/sanitize.ts'
+import { readPeers } from '../serve/peers.ts'
+import { toPayload } from '../serve/payload.ts'
+import { fetchLocalFleet, type FleetSourceResult } from './fleet-source.ts'
+import { machineSections } from './fleet-view.ts'
 import { attachTaskStatus } from './task-status-of.ts'
 import type { CodexHooksRead } from '../hook/health.ts'
 import type { BindResult } from '../serve/bind.ts'
@@ -113,15 +120,61 @@ function mtimeMs(path: string): number | null {
   }
 }
 
-export function runStatus(argv: readonly string[]): number {
+export async function runStatus(argv: readonly string[]): Promise<number> {
   const now = Date.now()
   const all = argv.includes('--all')
-  const result = collectStatus(currentPaths(), now, queryProcesses, spawnPrRefresh, all)
-  const output = argv.includes('--json')
-    ? `${JSON.stringify(result, null, 2)}\n`
-    : renderTable(result, { color: useColor(argv), nowMs: now, all })
-  process.stdout.write(output)
+  const paths = currentPaths()
+  // 本機保留完整 Board 與背景刷新；serve 只提供 peer。
+  const result = collectStatus(paths, now, queryProcesses, spawnPrRefresh, all)
+  const peers = readPeers(paths.peersFile)
+  const fleet: FleetSourceResult | null = peers.kind !== 'ok'
+    ? { kind: 'unavailable', reason: `peers.json：${peers.reason}` }
+    : peers.peers.length === 0 ? null : await fetchLocalFleet(paths)
+  const json = argv.includes('--json')
+  process.stdout.write(json
+    ? jsonOutput(result, fleet)
+    : tableOutput(result, fleet, { color: useColor(argv), nowMs: now, all }))
+  // stdout 永遠是一份合法 JSON；說明與終端機字串走同一條消毒邊界。
+  if (json && fleet?.kind === 'unavailable') {
+    process.stderr.write(`只顯示這台：${sanitizeForTerminal(stripVTControlCharacters(fleet.reason))}\n`)
+  }
+  if (json && fleet?.kind === 'ok' && fleet.merged.peersError !== null) {
+    process.stderr.write(`peers.json：${sanitizeForTerminal(stripVTControlCharacters(fleet.merged.peersError))}\n`)
+  }
   return 0
+}
+
+function jsonOutput(board: Board, fleet: FleetSourceResult | null): string {
+  const result = fleet?.kind === 'ok'
+    ? { ...board, machines: fleet.merged.machines.filter((m) => !m.self) }
+    : board
+  return `${JSON.stringify(result, null, 2)}\n`
+}
+
+function tableOutput(board: Board, fleet: FleetSourceResult | null, opts: RenderOptions): string {
+  if (fleet?.kind !== 'ok') {
+    return renderTable(board, opts) + (fleet?.kind === 'unavailable'
+      ? `只顯示這台：${sanitizeForTerminal(stripVTControlCharacters(fleet.reason))}\n` : '')
+  }
+  const output = machineSections({
+    ...fleet.merged,
+    machines: [
+      // 只把本次 collectStatus 轉成畫面資料，不從 serve 的 self 還原 Board。
+      { name: hostname(), self: true, state: 'ok', ageMs: 0, lastOkAt: opts.nowMs,
+        error: null, payload: toPayload(board, hostname(), opts.nowMs) },
+      ...fleet.merged.machines.filter((m) => !m.self),
+    ],
+  }, opts)
+  // 提示限定本機，不能暗示 helm open 能開另一台的 session。
+  let notes = '本機：helm sessions <專案> 看 session・helm open <專案> 接續\n'
+  if (board.invalid > 0) notes += `⚠ 本機有 ${board.invalid} 個 session 記錄無法解析，執行 helm doctor 查看原因。\n`
+  if (board.prefsHealth !== 'ok') {
+    notes += '⚠ 本機偏好檔無法解析，這次的釘選與隱藏設定沒有生效。\n'
+    notes += board.prefsHealth === 'quarantined'
+      ? '原檔已保留為同目錄下的 projects.corrupt.json，執行 helm doctor 查看完整路徑。\n'
+      : '原檔還在原地但搬不開（目錄可能不可寫），helm 不會寫入它。\n'
+  }
+  return output + notes
 }
 
 /** HELM_FAKE_HOME lets end-to-end tests drive the real CLI against a fixture. */
